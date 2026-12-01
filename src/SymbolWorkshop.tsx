@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { uid } from './lib/uid'
 import SymbolSettings from './SymbolSettings'
-import {appearanceColor,shapeVisible,type SymbolBehavior,type SymbolAppearance} from './symbolBehavior'
+import {appearanceColor,shapeVisible,sopPumpOutlet,type SymbolBehavior,type SymbolAppearance} from './symbolBehavior'
 import { decodeSymbolClipboard, encodeSymbolClipboard, pasteSymbolElements } from './symbolClipboard'
 import { ArrowDown, ArrowUp, BringToFront, Circle, Eraser, ImagePlus, Layers, Minus, MousePointer2, RotateCw, Save, SendToBack, Square, Trash2, Triangle, Type, Undo2, X } from 'lucide-react'
 
@@ -25,9 +25,9 @@ export default function SymbolWorkshop({onClose,onSave,initial,custom=true}:{cus
  const [elements,setElements]=useState<WorkshopElement[]>(()=>structuredClone(initial?.elements??[]))
  const [name,setName]=useState(initial?.name??'Custom symbol')
  const [description,setDescription]=useState(initial?.description??'')
- const [behavior,setBehavior]=useState<SymbolBehavior>(initial?.behavior??{kind:'passive'})
+ const [behavior,setBehavior]=useState<SymbolBehavior>(()=>({kind:'passive',...initial?.behavior,pumpOutlet:initial?.behavior?.pumpOutlet===null?null:sopPumpOutlet(initial)}))
  const [appearance,setAppearance]=useState<SymbolAppearance>(initial?.appearance??{})
- const electrical=custom&&behavior.kind==='electrical',activeLabel=electrical?'On':'Open',inactiveLabel=electrical?'Off':'Closed'
+ const electrical=custom&&(behavior.kind==='electrical'||!!behavior.pumpOutlet),activeLabel=electrical?'On':'Open',inactiveLabel=electrical?'Off':'Closed'
  const [text,setText]=useState('TAG')
  const [image,setImage]=useState<string|undefined>(initial?.image)
  const [selectedIds,setSelectedIds]=useState<string[]>([])

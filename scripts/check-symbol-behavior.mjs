@@ -3,7 +3,7 @@ import {registerHooks, stripTypeScriptTypes} from 'node:module'
 import {existsSync, readFileSync} from 'node:fs'
 import vm from 'node:vm'
 registerHooks({resolve(s,c,next){if(s.startsWith('.')&&!/\.[a-z]+$/i.test(s)){const u=new URL(s+'.ts',c.parentURL);if(existsSync(u))return next(u.href,c)}return next(s,c)},load(u,c,next){if(u.endsWith('.ts'))return{format:'module',source:stripTypeScriptTypes(readFileSync(new URL(u),'utf8')),shortCircuit:true};return next(u,c)}})
-const {applyCustomBehavior,stateLabel,shapeVisible,appearanceColor,reliefOpens,ventsToAmbient,isPressureInstrument,validateSymbolMetadata}=await import('../src/symbolBehavior.ts')
+const {applyCustomBehavior,stateLabel,shapeVisible,appearanceColor,reliefOpens,ventsToAmbient,isPressureInstrument,validateSymbolMetadata,sopPumpOutlet}=await import('../src/symbolBehavior.ts')
 const {sopState,sopSentence,sopProblems,emptySop}=await import('../src/sopModel.ts')
 const {parseProjectFile,prepareProjectAppend}=await import('../src/projectImport.ts')
 const base={id:'heater',customId:'heater-symbol',kind:'custom',tag:'HTR-1',x:200,y:140}
@@ -54,11 +54,19 @@ assert.deepEqual(appended.customSymbols[0].behavior,heaterSymbol.behavior)
 for(const patch of [{behavior:{kind:'bogus'}},{appearance:{activeColor:'url(bad)'}},{behavior:{kind:'valve',cv:-1}},{elements:[{...heaterSymbol.elements[0],visibleIn:'sometimes'}]}])await assert.rejects(parseProjectFile(file({...payload,customSymbols:[{...heaterSymbol,...patch}]})),/Invalid/)
 // Exercise the actual fluid traversal: switching a heater off must not shut its fluid path.
 const source=readFileSync('src/App.tsx','utf8')
-const functions=['inferredPort','trace','ventingReceiverTanks'].map(name=>{const start=source.indexOf(`function ${name}(`),end=name==='inferredPort'?source.indexOf('\n',start):source.indexOf('\n}',start)+2;return source.slice(start,end)}).join('\n')
+const functions=['inferredPort','flowGraph','trace','ventingReceiverTanks'].map(name=>{const start=source.search(new RegExp(`function ${name}(?:<[^>]+>)?\\(`)),end=name==='inferredPort'?source.indexOf('\n',start):source.indexOf('\n}',start)+2;return source.slice(start,end)}).join('\n')
 const context=vm.createContext({reliefOpens,ventsToAmbient,rotatePoint:p=>p});vm.runInContext(stripTypeScriptTypes(functions),context)
 const tank={id:'tank',kind:'tank',tag:'TK-1',x:0,y:140,pressure:100,fluid:'GN2',tankRole:'receiver',transientSource:true}
 const edges=[{id:'e1',from:'tank',to:'heater'},{id:'e2',from:'heater',to:'nozzle'}]
 for(const state of ['open','closed']){const nodes=[tank,{...heater,state},{...nozzle,x:400}];assert(context.trace(nodes,edges,true).activeNodes.has('nozzle'));assert(context.ventingReceiverTanks(nodes,edges).has('tank'))}
 assert(!context.trace([tank,{...valve,id:'heater',state:'closed'},nozzle],edges,true).activeNodes.has('nozzle'))
 validateSymbolMetadata(heaterSymbol)
+const originalPump={id:'01636a50-d910-4d3b-8078-03c05abece36',behavior:{kind:'passive'}};
+assert.equal(sopPumpOutlet(originalPump),'right');
+assert.equal(sopPumpOutlet({...originalPump,behavior:{kind:'passive',pumpOutlet:null}}),undefined);
+assert.equal(sopPumpOutlet({...heaterSymbol,behavior:{kind:'electrical',pumpOutlet:'left'}}),'left');
+const copiedPump=prepareProjectAppend({...parsed.doc,customSymbols:[originalPump]}).customSymbols[0];
+assert.notEqual(copiedPump.id,originalPump.id);
+assert.equal(sopPumpOutlet(copiedPump),'right');
+assert.throws(()=>validateSymbolMetadata({...heaterSymbol,behavior:{kind:'electrical',pumpOutlet:'top'}}),/Invalid symbol behavior/);
 console.log('Symbol behavior checks passed: passive venting, valve flow blocking/Cv, electrical On/Off SOP inheritance without fluid blocking, measurement units, state appearance, stable defaults, JSON round trip/remapping and invalid metadata rejection.')

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { User } from '@supabase/supabase-js'
 import { uid } from './lib/uid'
 import { mergeCustomSymbols } from './lib/customLibrary'
-import {applyCustomBehavior,shapeVisible,appearanceColor,reliefOpens,ventsToAmbient,isPressureInstrument} from './symbolBehavior'
+import {applyCustomBehavior,shapeVisible,appearanceColor,reliefOpens,ventsToAmbient,isPressureInstrument,sopPumpOutlet} from './symbolBehavior'
 import { ArrowLeftRight, ArrowUpDown, Box, Check, CircleGauge, Database, Download, Upload, FlaskConical, Gauge, GitBranch, GraduationCap, MessageSquare, MousePointer2, Menu, PanelRight, Pencil, Play, Plus, Sun, Moon, RotateCw, Save, Search, SlidersHorizontal, Table2, ToggleLeft, Trash2, Undo2, Waypoints, Wind, Wrench, X , Package} from 'lucide-react'
 import SymbolWorkshop,{type CustomSymbol,type WorkshopElement,type WorkshopPoint} from './SymbolWorkshop'
 import { jsPDF } from 'jspdf'
@@ -53,6 +53,7 @@ type Kind='electrical'|'tank'|'valve'|'sensor'|'regulator'|'control'|'ambient'|'
 type SymbolType='tank'|'manual-ball'|'pneumatic-ball'|'solenoid'|'servo-ball'|'burst-disk'|'relief-valve'|'regulator'|'check-valve'|'gauge'|'transducer'|'thermocouple'|'load-cell'|'ambient'|'continuation'|'tee'|'cross'|'adapter'|'tube'|'flex-hose'|'tca'|'asi'|'custom'
 type Point={x:number;y:number}
 type PortName='left'|'right'|'top'|'bottom'|'actuator'|`border:${number}:${number}`
+type SopDiagramNode=Node & {pumpOutlet?:'left'|'right'};
 type Node={id:string;kind:Kind;pressureLabelUnit?:PressureLabelUnit;measurement?:string;unit?:string;symbolType?:SymbolType;customId?:string;tag:string;x:number;y:number;rotation?:number;labelX?:number;labelY?:number;portRx?:number;portRy?:number;portOffsets?:{left?:number;right?:number;top?:number;bottom?:number};state?:'open'|'closed';part?:string;cv?:number;pressure?:number;crackingPressure?:number;fluid?:string;fluidLocked?:boolean;ventsToAmbient?:boolean;connectedSolenoidId?:string;actuatorOffset?:Point;volume?:number;meop?:number;mawp?:number;tankWidth?:number;tankHeight?:number;tankRole?:'source'|'receiver';boundary?:'supply'|'ambient';transientSource?:boolean;pressureTap?:{regulatorId:string;side:'left'|'right'};slide?:{a:string;b:string}}
 type EdgePart={id:string;type:'adapter'|'tube'|'flex-hose';label:string;part?:string}
 type Edge={hydraulics?:LineSpec;id:string;from?:string;to?:string;fromPort?:PortName;toPort?:PortName;start?:Point;end?:Point;waypoints?:Point[];lineType?:'tube'|'flex';assembly?:EdgePart[];bend?:number;bendAxis?:'x'|'y'}
@@ -137,7 +138,7 @@ function nextTag(prefix:string,nodes:Node[]){const escaped=prefix.replace(/[.*+?
 function nextContinuationTag(nodes:Node[]){const counts=new Map<number,number>();nodes.filter(n=>n.symbolType==='continuation').forEach(n=>{const id=Number(n.tag);if(Number.isInteger(id)&&id>0)counts.set(id,(counts.get(id)??0)+1)});const unmatched=[...counts].filter(([,count])=>count===1).map(([id])=>id).sort((a,b)=>a-b)[0];if(unmatched)return String(unmatched);let id=1;while((counts.get(id)??0)>=2)id++;return String(id)}
 type FlowLink={edgeId?:string;other:string;selfPort?:PortName;otherPort?:PortName}
 function inferredPort(node:Node|undefined,other:Node|undefined,explicit?:PortName):PortName|undefined{if(explicit||!other||!node)return explicit;const local=rotatePoint(other,node,-(node.rotation??0)),dx=local.x-node.x,dy=local.y-node.y;return Math.abs(dx)>=Math.abs(dy)?(dx<0?'left':'right'):(dy<0?'top':'bottom')}
-function flowGraph(nodes:Node[],edges:Edge[]){
+function flowGraph<T extends Node>(nodes:T[],edges:Edge[]){
  const byId=new Map(nodes.map(n=>[n.id,n])),adj=new Map<string,FlowLink[]>()
  const link=(id:string,item:FlowLink)=>adj.set(id,[...(adj.get(id)??[]),item])
  edges.forEach(edge=>{if(!edge.from||!edge.to)return;const from=byId.get(edge.from),to=byId.get(edge.to);if(!from||!to)return;link(edge.from,{edgeId:edge.id,other:edge.to,selfPort:inferredPort(from,to,edge.fromPort),otherPort:inferredPort(to,from,edge.toPort)});link(edge.to,{edgeId:edge.id,other:edge.from,selfPort:inferredPort(to,from,edge.toPort),otherPort:inferredPort(from,to,edge.fromPort)})})
@@ -176,7 +177,7 @@ function trace(nodes:Node[],edges:Edge[],respectValveState:boolean,receiverFluid
     if(explicitDifferent&&!receiver)continue;const existing=nodeFluids.get(other.id);if(existing&&existing!==nextFluid)continue;if(!existing)nodeFluids.set(other.id,nextFluid);queue.push({id:other.id,inPort:connection.otherPort,fluid:nextFluid,pressure:relief||regulator&&(current.inPort!=='left'&&current.inPort!=='right'||connection.selfPort!=='left'&&connection.selfPort!=='right'||connection.selfPort===current.inPort)?undefined:outlet})}
   }
  }
- return{activeNodes:new Set(nodeFluids.keys()),activeEdges:new Set(edgeFluids.keys()),nodeFluids,edgeFluids,edgeDirections,nitrogenTanks,reliefInlets}
+ return{activeNodes:new Set(nodeFluids.keys()),activeEdges:new Set(edgeFluids.keys()),nodeFluids,edgeFluids,edgeDirections,nitrogenTanks,reliefInlets,sourceIds:sources.map(source=>source.id)}
 }
 function displacedReceiverTanks(nodes:Node[],edges:Edge[],flow:ReturnType<typeof trace>){
  const byId=new Map(nodes.map(n=>[n.id,n])),outgoing=new Map<string,string[]>();
@@ -219,18 +220,77 @@ function sopFluidPreview(nodes:Node[],edges:Edge[],document:SopDocument,index:nu
   for(const id of displaced)contents.set(id,'GN2');
   const settled=displaced.size?trace(state,edges,true,contents):initial;
   const vented=sopVentedEdges(state,processEdges,settled.reliefInlets);
-  const retained=new Map<string,string>();
+  const retained=new Map<string,string>(),newlyFilled=new Set<string>();
   for(const edge of processEdges){
    const fluid=settled.edgeFluids.get(edge.id),previous=filled.get(edge.id);
-   if(fluid)filled.set(edge.id,fluid);
+   if(fluid){filled.set(edge.id,fluid);if(!previous)newlyFilled.add(edge.id)}
    else if(vented.has(edge.id))filled.delete(edge.id);
    else if(previous)retained.set(edge.id,previous);
   }
-  return {initial,settled,displaced,retained};
+  return {initial,settled,displaced,retained,newlyFilled};
  };
  // Replay preceding steps so direct selection, rewind and reload agree.
  for(let i=-1;i<index;i++)previewStep(sopState(nodes,document,i));
  return previewStep(current);
+}
+function sopMovingEdges(nodes:SopDiagramNode[],edges:Edge[],flow:ReturnType<typeof trace>,retained:ReadonlyMap<string,string>){
+ const processEdges=edges.filter(e=>e.fromPort!=='actuator'&&e.toPort!=='actuator');
+ const {adj,byId}=flowGraph(nodes,processEdges);
+ const origins=new Map(processEdges.map(e=>[e.id,e.from]));
+ const pressure=new Map<string,1|-1>(),circulation=new Map<string,1|-1>();
+ type RouteEntry={id:string;inPort?:PortName;via?:string;previous?:RouteEntry};
+ const findRoutes=(start:SopDiagramNode,motion:Map<string,1|-1>,outlet?:'left'|'right',fluid?:string)=>{
+  const queue:RouteEntry[]=[{id:start.id}],visited=new Set<string>(),reachedVents=new Set<string>();
+  const record=(entry:RouteEntry)=>{
+   for(let step=entry;step.previous;step=step.previous){
+    if(step.via&&!motion.has(step.via))motion.set(step.via,origins.get(step.via)===step.previous.id?1:-1);
+   }
+  };
+  for(let i=0;i<queue.length;i++){
+   const current=queue[i],node=byId.get(current.id)!;
+   if(outlet&&current.previous&&node.id===start.id&&current.inPort===(outlet==='left'?'right':'left')){record(current);return}
+   const key=`${node.id}:${current.inPort??''}`;
+   if(visited.has(key))continue;
+   visited.add(key);
+   if(ventsToAmbient(node)){
+    if(!outlet&&current.previous&&!reachedVents.has(node.id)&&(node.symbolType!=='relief-valve'||reliefOpens(node.crackingPressure,flow.reliefInlets.get(node.id)))){record(current);reachedVents.add(node.id)}
+    continue;
+   }
+   if(node.kind==='valve'&&node.state!=='open')continue;
+   if(current.previous&&(node.id===start.id||flow.sourceIds.includes(node.id)))continue;
+   const relief=node.symbolType==='relief-valve';
+   if(relief&&(outlet||!reliefOpens(node.crackingPressure,flow.reliefInlets.get(node.id))))continue;
+   if(node.kind==='regulator'&&!(Number.isFinite(node.pressure)&&(node.pressure??0)>0))continue;
+   const throughRight=relief||node.symbolType==='check-valve'||node.kind==='regulator';
+   if(throughRight&&current.inPort!=='left')continue;
+   const pumpOutlet=node.pumpOutlet;
+   if(outlet&&pumpOutlet&&node.id!==start.id&&(node.state!=='open'||current.inPort===pumpOutlet))continue;
+   const exitPort=!current.previous?outlet:throughRight?'right':outlet&&pumpOutlet?pumpOutlet:undefined;
+   for(const link of adj.get(node.id)??[]){
+    if(exitPort&&link.selfPort!==exitPort)continue;
+    if(link.edgeId){
+     if(link.edgeId===current.via)continue;
+     const supplied=flow.edgeFluids.get(link.edgeId);
+     if(outlet?(supplied??retained.get(link.edgeId))!==fluid:!supplied)continue;
+    }
+    let ancestor=current.previous;
+    while(ancestor&&ancestor.id!==link.other)ancestor=ancestor.previous;
+    if(ancestor&&!(outlet&&link.other===start.id))continue;
+    queue.push({id:link.other,inPort:link.otherPort,via:link.edgeId,previous:current});
+   }
+  }
+ };
+ for(const id of flow.sourceIds){const source=byId.get(id);if(source)findRoutes(source,pressure)}
+ for(const pump of nodes){
+  if(!pump.pumpOutlet||pump.state!=='open'||ventsToAmbient(pump))continue;
+  const fluids=new Set<string>();
+  for(const link of adj.get(pump.id)??[]){
+   const fluid=link.edgeId&&(flow.edgeFluids.get(link.edgeId)??retained.get(link.edgeId));
+   if(link.selfPort===pump.pumpOutlet&&fluid)fluids.add(fluid);
+  }
+  for(const fluid of fluids)findRoutes(pump,circulation,pump.pumpOutlet,fluid);
+ }
+ return {pressure,circulation};
 }
 function deleteDiagramEntities(nodes:Node[],edges:Edge[],nodeIds:string[],edgeIds:string[]){
  const deletedNodes=new Set(nodeIds),deletedEdges=new Set(edgeIds),affected=new Set<string>();
@@ -435,13 +495,29 @@ function sopPressureLabels(nodes:Node[],edges:Edge[]){
   const p=candidates.find(p=>p.x>=58&&p.y>=18&&!overlaps({x:p.x-56,y:p.y-12,w:112,h:18}))??candidates[candidates.length-1];occupied.push({x:p.x-56,y:p.y-12,w:112,h:18});result.set(n.id,p);
  }return result;
 }
-function SopDiagram({nodes,edges,pressureLabel,changed,playing,onPick,size,customs,overrides,baseNodes,document,index,speed}:{baseNodes:Node[];document:SopDocument;index:number;speed:number;nodes:Node[];edges:Edge[];pressureLabel:PressureLabelUnit;changed:Set<string>;playing:boolean;onPick:(id:string)=>void;size:{w:number;h:number};customs:CustomSymbol[];overrides:Partial<Record<SymbolType,CustomSymbol>>}){
+function SopDiagram({nodes,edges,pressureLabel,changed,playing,onPick,size,customs,overrides,baseNodes,document,index,speed}:{baseNodes:SopDiagramNode[];document:SopDocument;index:number;speed:number;nodes:SopDiagramNode[];edges:Edge[];pressureLabel:PressureLabelUnit;changed:Set<string>;playing:boolean;onPick:(id:string)=>void;size:{w:number;h:number};customs:CustomSymbol[];overrides:Partial<Record<SymbolType,CustomSymbol>>}){
  const preview=useMemo(()=>sopFluidPreview(baseNodes,edges,document,index,nodes),[baseNodes,edges,document,index,nodes]);
  const transitionKey=JSON.stringify([index,document,nodes.map(n=>[n.id,n.state,n.kind==='regulator'?n.pressure:undefined]),edges]);
  const [settledKey,setSettledKey]=useState('');
  useEffect(()=>{setSettledKey('');const timer=setTimeout(()=>setSettledKey(transitionKey),Math.max(100,speed*650));return()=>clearTimeout(timer)},[transitionKey,speed]);
- const flow=settledKey===transitionKey?preview.settled:preview.initial,pressure=roughSopPressures(nodes,edges),pressureLabels=sopPressureLabels(nodes,edges),controlEdges=actuatorEdges(nodes,edges);
- return <svg width={size.w} height={size.h} viewBox={`0 0 ${size.w} ${size.h}`}>{edges.map(e=>{const supplied=flow.activeEdges.has(e.id),retained=preview.retained.get(e.id),fluid=flow.edgeFluids.get(e.id)??retained;return <path key={e.id} data-fluid-state={supplied?'supplied':retained?'retained':undefined} className={playing&&supplied?(controlEdges.has(e.id)?'sop-control-flow':'sop-flow'):''} style={{animationDirection:flow.edgeDirections.get(e.id)===-1?'reverse':'normal'}} d={pointsPath(edgeRoute(e,nodes))} strokeDasharray={controlEdges.has(e.id)?'10 4 2 4':undefined} fill="none" stroke={controlEdges.has(e.id)?(supplied?'#b3dfa5':'var(--sop-inactive-pipe,#46534d)'):fluid?colors[fluid]:'var(--sop-inactive-pipe,#46534d)'} strokeWidth="3"/>})}{nodes.map(n=><g key={n.id}>{changed.has(n.id)&&<circle cx={n.x} cy={n.y} r={Math.max(...radius(n))+12} fill="var(--sop-change-fill,#ffe18c18)" stroke="var(--sop-change,#ffe18c)" strokeWidth="2"/>}<Symbol pressureLabel={pressureLabel} networkNodes={nodes} edges={edges} n={{...n,fluid:flow.nodeFluids.get(n.id)??n.fluid,ventsToAmbient:n.ventsToAmbient&&(n.symbolType!=='relief-valve'||reliefOpens(n.crackingPressure,flow.reliefInlets.get(n.id)))}} selected={false} connecting={false} energized={flow.activeNodes.has(n.id)} detail="schematic" label={autoLabelPosition(n,nodes,edges)} custom={customs.find(s=>s.id===n.customId)} override={n.symbolType?overrides[n.symbolType]??editableBuiltIns[n.symbolType]:undefined} onDown={()=>{}} onClick={()=>onPick(n.id)} onPortDown={()=>{}} onLabelDown={()=>{}}/>{(n.symbolType==='relief-valve'||isPressureInstrument(n)&&pressure.has(n.id))&&<text x={pressureLabels.get(n.id)?.x} y={pressureLabels.get(n.id)?.y} textAnchor="middle" fill="var(--sop-pressure,#ffc979)" fontSize="10" style={{paintOrder:'stroke',stroke:'var(--sop-canvas,#0a1219)',strokeWidth:4,pointerEvents:'none'}}>{n.symbolType==='relief-valve'?(n.crackingPressure===undefined?'Cracking pressure unset':reliefOpens(n.crackingPressure,flow.reliefInlets.get(n.id))?(n.ventsToAmbient?'Venting':'Open'):`Closed · ${n.crackingPressure} ${pressureLabelFor(n,pressureLabel)}`):`≈ ${Math.round(pressure.get(n.id)!)} ${pressureLabelFor(n,pressureLabel)}`}</text>}</g>)}<ActuatorMarkers nodes={nodes} edges={edges}/></svg>
+ const transitioning=settledKey!==transitionKey;
+ const flow=transitioning?preview.initial:preview.settled,pressure=roughSopPressures(nodes,edges),pressureLabels=sopPressureLabels(nodes,edges),controlEdges=actuatorEdges(nodes,edges);
+ const movement=useMemo(()=>sopMovingEdges(nodes,edges,flow,preview.retained),[nodes,edges,flow,preview.retained]);
+ const retainedNodes=new Map<string,string>();
+ for(const edge of edges){
+  const fluid=preview.retained.get(edge.id);
+  if(!fluid)continue;
+  if(edge.from)retainedNodes.set(edge.from,fluid);
+  if(edge.to)retainedNodes.set(edge.to,fluid);
+ }
+ return <svg className={movement.circulation.size?'playing':undefined} width={size.w} height={size.h} viewBox={`0 0 ${size.w} ${size.h}`}>{edges.map(e=>{
+  const supplied=flow.activeEdges.has(e.id),retained=preview.retained.get(e.id),fluid=flow.edgeFluids.get(e.id)??retained;
+  const control=controlEdges.has(e.id),circulation=movement.circulation.get(e.id);
+  const filling=transitioning&&index>=0&&preview.newlyFilled.has(e.id);
+  const direction=control?(playing?flow.edgeDirections.get(e.id):undefined):circulation??(playing?(movement.pressure.get(e.id)??(filling?flow.edgeDirections.get(e.id):undefined)):undefined);
+  const color=control&&supplied?'#b3dfa5':fluid?colors[fluid]:'var(--sop-inactive-pipe,#46534d)';
+  return <path key={e.id} data-fluid-state={supplied?'supplied':retained?'retained':undefined} data-circulation={circulation} className={direction?(control?'sop-control-flow':'sop-flow'):''} style={{animationDirection:direction===-1?'reverse':'normal'}} d={pointsPath(edgeRoute(e,nodes))} strokeDasharray={control?'10 4 2 4':undefined} fill="none" stroke={color} strokeWidth="3"/>;
+ })}{nodes.map(n=><g key={n.id}>{changed.has(n.id)&&<circle cx={n.x} cy={n.y} r={Math.max(...radius(n))+12} fill="var(--sop-change-fill,#ffe18c18)" stroke="var(--sop-change,#ffe18c)" strokeWidth="2"/>}<Symbol pressureLabel={pressureLabel} networkNodes={nodes} edges={edges} n={{...n,fluid:flow.nodeFluids.get(n.id)??retainedNodes.get(n.id)??n.fluid,ventsToAmbient:n.ventsToAmbient&&(n.symbolType!=='relief-valve'||reliefOpens(n.crackingPressure,flow.reliefInlets.get(n.id)))}} selected={false} connecting={false} energized={flow.activeNodes.has(n.id)||retainedNodes.has(n.id)} detail="schematic" label={autoLabelPosition(n,nodes,edges)} custom={customs.find(s=>s.id===n.customId)} override={n.symbolType?overrides[n.symbolType]??editableBuiltIns[n.symbolType]:undefined} onDown={()=>{}} onClick={()=>onPick(n.id)} onPortDown={()=>{}} onLabelDown={()=>{}}/>{(n.symbolType==='relief-valve'||isPressureInstrument(n)&&pressure.has(n.id))&&<text x={pressureLabels.get(n.id)?.x} y={pressureLabels.get(n.id)?.y} textAnchor="middle" fill="var(--sop-pressure,#ffc979)" fontSize="10" style={{paintOrder:'stroke',stroke:'var(--sop-canvas,#0a1219)',strokeWidth:4,pointerEvents:'none'}}>{n.symbolType==='relief-valve'?(n.crackingPressure===undefined?'Cracking pressure unset':reliefOpens(n.crackingPressure,flow.reliefInlets.get(n.id))?(n.ventsToAmbient?'Venting':'Open'):`Closed · ${n.crackingPressure} ${pressureLabelFor(n,pressureLabel)}`):`≈ ${Math.round(pressure.get(n.id)!)} ${pressureLabelFor(n,pressureLabel)}`}</text>}</g>)}<ActuatorMarkers nodes={nodes} edges={edges}/></svg>
 }
 export default function App(){
  const publicOnly=isPublicMode()
@@ -1052,7 +1128,16 @@ setSaved(false)};const up=()=>{setGuideY(null);setGuideX(null);const jUp=nodes.f
   if(screen==='landing')return <>{importModal}<Landing user={user} signIn={signInWithMit} signOut={signOut} projects={availableProjects} names={projectNames} onRenameProject={async(id,name)=>{const local=localDocsRef.current.get(id);if(local){localDocsRef.current.set(id,{...local,projectName:name});if(id===projectId)setProjectName(name)}else{const c=createCollabDoc();try{const store={load:()=>loadProjectSnapshot(id),compareAndSwap:(doc:ProjectDoc,previous:Awaited<ReturnType<typeof loadProjectSnapshot>>)=>compareAndSwapProjectDoc(id,doc,previous)};const snapshot=await loadCanonicalProject(store);restoreProject(c,snapshot.doc);c.meta.set('projectName',name);await createProjectPersistence(c,store,{isActive:()=>true,onAcknowledged:()=>{}}).save();await renameProject(id,name)}finally{c.awareness.destroy();c.doc.destroy()}}setProjectNames(prev=>({...prev,[id]:name}))}} onOpenProject={id=>{setProjectId(id);setScreen('editor')}} onNewProject={()=>{void createProject().then(()=>setScreen('editor'))}} onTour={startTour} onImportJSON={f=>{void onImportFile(f)}} onDownloadProject={id=>{void downloadSavedProjectJSON(id)}}/></>;
   if(screen==='tutorial')return <Tutorial onBack={()=>setScreen('landing')} onOpenEditor={()=>setScreen('editor')}/>;
   if(['ladder'].includes(view))return <div className="app">{appHeader}{importModal}{planningControls}<PressureLadderWorkspace pressureLabel={pressureLabel} key={projectId+testId+sequenceId} document={sop} nodes={ladderBaseNodes} index={ladderStep} onSelect={setLadderStep} navigation={<div className="toolbar viewbar sop-navigation"><button className="mobile-mode" onClick={()=>setView('diagram')}><GitBranch size={15}/>Diagram</button><button className="active" aria-current="page"><CircleGauge size={15}/>Pressure ladder</button><button onClick={()=>setView('sop')}><Table2 size={15}/>SOP states</button>{failureButton}</div>}><PressureAnalysis pressureLabel={pressureLabel} nodes={ladderBaseNodes} edges={ladderEdges} document={sop} index={ladderStep}/></PressureLadderWorkspace></div>
-  if(['sop'].includes(view))return <div className="app">{appHeader}{importModal}{planningControls}<SidebarResizers sop/><SopWorkspace pressureLabel={pressureLabel} key={projectId+testId+sequenceId} failurePanel={failureContext} readOnly={readOnlyRef.current} project={projectName||projectId} nodes={nodes.map(n=>n.symbolType==='pneumatic-ball'?{...n,connectedSolenoidId:solenoidFor(n,nodes,edges)?.id}:n)} document={sop} onPlay={()=>setSopPlayed(true)} onSafingView={()=>setSopSafingSeen(true)} onChange={d=>{setSop(d);setSaved(false)}} navigation={<div className="toolbar viewbar sop-navigation"><button className="mobile-mode" onClick={()=>setView('diagram')}><GitBranch size={15}/>Diagram</button><button onClick={()=>{setView('ladder');setSideTab('simulation')}}><CircleGauge size={15}/>Pressure ladder</button><button className="active mobile-mode" aria-current="page" onClick={()=>setView('sop')}><Table2 size={15}/>SOP states</button>{failureButton}</div>} actuationErrors={(ns,actions)=>pneumaticErrors(ns,edges,actions)} ventingTanks={ns=>ventingReceiverTanks(ns,edges)} pressures={ns=>roughSopPressures(ns,edges)} renderDiagram={(ns,changed,playing,onPick,index,speed)=><SopDiagram pressureLabel={pressureLabel} baseNodes={nodes} document={sop} index={index} speed={speed} nodes={ns} edges={edges} changed={changed} playing={playing} onPick={onPick} size={canvasSize} customs={customSymbols} overrides={symbolOverrides}/>}/></div>
+  if(['sop'].includes(view)){
+   const sopNodes:SopDiagramNode[]=nodes.map(n=>{
+    const symbol=n.customId?customSymbols.find(s=>s.id===n.customId):undefined;
+    const pumpOutlet=sopPumpOutlet(symbol);
+    if(pumpOutlet)return {...n,kind:'electrical',pumpOutlet,state:n.state??symbol?.behavior?.defaultState??'closed'};
+    if(n.symbolType==='pneumatic-ball')return {...n,connectedSolenoidId:solenoidFor(n,nodes,edges)?.id};
+    return n;
+   });
+   return <div className="app">{appHeader}{importModal}{planningControls}<SidebarResizers sop/><SopWorkspace pressureLabel={pressureLabel} key={projectId+testId+sequenceId} failurePanel={failureContext} readOnly={readOnlyRef.current} project={projectName||projectId} nodes={sopNodes} document={sop} onPlay={()=>setSopPlayed(true)} onSafingView={()=>setSopSafingSeen(true)} onChange={d=>{setSop(d);setSaved(false)}} navigation={<div className="toolbar viewbar sop-navigation"><button className="mobile-mode" onClick={()=>setView('diagram')}><GitBranch size={15}/>Diagram</button><button onClick={()=>{setView('ladder');setSideTab('simulation')}}><CircleGauge size={15}/>Pressure ladder</button><button className="active mobile-mode" aria-current="page" onClick={()=>setView('sop')}><Table2 size={15}/>SOP states</button>{failureButton}</div>} actuationErrors={(ns,actions)=>pneumaticErrors(ns,edges,actions)} ventingTanks={ns=>ventingReceiverTanks(ns,edges)} pressures={ns=>roughSopPressures(ns,edges)} renderDiagram={(ns,changed,playing,onPick,index,speed)=><SopDiagram pressureLabel={pressureLabel} baseNodes={sopNodes} document={sop} index={index} speed={speed} nodes={ns} edges={edges} changed={changed} playing={playing} onPick={onPick} size={canvasSize} customs={customSymbols} overrides={symbolOverrides}/>}/></div>
+  }
   return <div className="app">{appHeader}{importModal}{planningControls}<SidebarResizers/>
   <main><aside className="left component-sidebar"><div className="search"><Search size={15}/><input placeholder="Search components" value={query} onChange={e=>setQuery(e.target.value)}/><kbd>⌘K</kbd></div><button disabled={readOnlyRef.current} className="symbol-workshop-button" onClick={()=>setWorkshopTarget({})}><Wrench size={17}/><div><b>Create or import symbol</b><small>Draw shapes or import Google Drawings SVG/PNG</small></div><Plus size={14}/></button><div className="component-groups" inert={readOnlyRef.current}>{librarySections.map(section=>{const items=section.items.filter(item=>item.label.toLowerCase().includes(query.toLowerCase()));if(!items.length)return null;return <section key={section.title}><div className="eyebrow">{section.title}</div><div className="component-list">{items.map(item=>{const editable=editableBuiltIns[item.symbolType],drawing=symbolOverrides[item.symbolType]??editable;return <div className="component-card" key={item.symbolType}><button data-tour={item.symbolType==='tank'?'tank':item.symbolType==='manual-ball'?'valve':item.symbolType==='transducer'?'sensor':item.symbolType==='solenoid'?'solenoid':item.symbolType==='relief-valve'?'relief':undefined} className="component-add" draggable onDragStart={e=>dragLibrary(item,e)} onDragEnd={()=>setTimeout(()=>{sidebarDragging.current=false},0)} onClick={()=>{if(!sidebarDragging.current)add(item.kind,item.kind==='ambient',item.symbolType,item.prefix)}} title="Drag to the canvas or click to add"><svg viewBox="-40 -40 80 80">{drawing?<CustomGlyph symbol={drawing} c="#9edcf1"/>:<StandardGlyph type={item.symbolType} c="#9edcf1" detail={detail}/>} {item.symbolType==='tank'&&<path d="M-25-12C-25-24 25-24 25-12V13C25 25-25 25-25 13Z" fill="none" stroke="#9edcf1" strokeWidth="2"/>}{item.symbolType==='ambient'&&<path d="M-28 0H16M7-9L18 0 7 9" fill="none" stroke="#9edcf1" strokeWidth="2"/>}</svg><span>{item.label}</span><Plus size={13}/></button>{editable&&<button className="edit-symbol" title={`Edit ${item.label} drawing`} onClick={()=>setWorkshopTarget({type:item.symbolType})}><Pencil size={11}/></button>}</div>})}</div></section>})}{customSymbols.length>0&&<section><div className="eyebrow">Custom</div><div className="component-list">{customSymbols.filter(symbol=>symbol.name.toLowerCase().includes(query.toLowerCase())).map(symbol=>{const payload={label:symbol.name,kind:'custom' as const,symbolType:'custom' as const,prefix:'CUS',customId:symbol.id};return <div className="component-card" key={symbol.id}><button className="component-add" draggable onDragStart={e=>dragLibrary(payload,e)} onDragEnd={()=>setTimeout(()=>{sidebarDragging.current=false},0)} onClick={()=>{if(!sidebarDragging.current)add('custom',false,'custom','CUS',symbol.id)}}><svg viewBox="-50 -40 100 80"><CustomGlyph symbol={symbol}/></svg><span>{symbol.name}</span><Plus size={13}/></button><button className="edit-symbol" title={`Edit ${symbol.name}`} onClick={()=>setWorkshopTarget({customId:symbol.id})}><Pencil size={11}/></button></div>})}</div></section>}</div><div className="export-panel"><span>EXPORT DRAWING + KEY</span><div><button onClick={()=>{void exportCanvas('png').catch(error=>window.alert(error instanceof Error?error.message:'Export failed.'))}}>PNG</button><button onClick={()=>{void exportCanvas('pdf').catch(error=>window.alert(error instanceof Error?error.message:'Export failed.'))}}>PDF</button></div></div><div className="library"><Box size={17}/><div><b>Team parts library</b><small>Drag parts directly onto the canvas</small></div><button disabled={readOnlyRef.current} onClick={()=>setShowInventory(true)}>Browse</button></div></aside>
   <section className="workspace"><div className="toolbar viewbar"><select className="compact-view-select" aria-label="Choose workspace" value={view} onChange={e=>{const next=e.target.value as typeof view;setView(next);if(next==='ladder')setSideTab('simulation')}}><option value="diagram">Diagram</option><option value="ladder">Pressure ladder</option><option value="sop">SOP states</option><option value="failures">Failure analysis</option></select><button className={view==='diagram'?'active mobile-mode view-tab':'mobile-mode view-tab'} onClick={()=>setView('diagram')}><GitBranch size={15}/>Diagram</button><button className={view==='ladder'?'active view-tab':'view-tab'} onClick={()=>{setView('ladder');setSideTab('simulation')}}><CircleGauge size={15}/>Pressure ladder</button><button data-tour="sop-states" className={view==='sop'?'active mobile-mode view-tab':'mobile-mode view-tab'} onClick={()=>setView('sop')}><Table2 size={15}/>SOP states</button><span className="view-tab">{failureButton}</span>{view!=='ladder'&&<div className="detail-toggle"><button className={detail==='schematic'?'on':''} onClick={()=>setDetail('schematic')}>Schematic</button><button className={detail==='assembly'?'on':''} onClick={()=>setDetail('assembly')}>Assembly</button></div>}<span></span>{view!=='ladder'&&!readOnlyRef.current&&<DrawingTools tool={tool} setTool={t=>{setBisectPreview(null);setGuideX(null);setGuideY(null);setTool(t);setConnectStart(t==='connect'||t==='branch'?(selected||null):null)}} bisect={beginOrConfirmBisect} remove={removeSelected} undo={undo} canUndo={undoDepth>0} redo={redo} canRedo={redoDepth>0}/>}<button className="panel-toggle" title={panelCollapsed?'Show sidebar':'Hide sidebar'} aria-label={panelCollapsed?'Show sidebar':'Hide sidebar'} onClick={()=>{

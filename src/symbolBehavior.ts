@@ -5,9 +5,16 @@ export type SymbolBehavior = {
   cv?: number;
   measurement?: 'pressure' | 'temperature' | 'force' | 'other';
   unit?: string;
+  pumpOutlet?: 'left' | 'right' | null;
 };
 export type SymbolAppearance = {activeColor?: string; inactiveColor?: string};
 export type BehaviorNode = {kind: string; customId?: string; state?: 'open' | 'closed'; cv?: number; ventsToAmbient?: boolean; measurement?: string; unit?: string};
+
+export function sopPumpOutlet(symbol?: {id:string;behavior?:SymbolBehavior}) {
+  if (symbol?.behavior?.pumpOutlet !== undefined) return symbol.behavior.pumpOutlet ?? undefined;
+  // The original shared Pump drawing points right in its unrotated local coordinates.
+  return symbol?.id === '01636a50-d910-4d3b-8078-03c05abece36' ? 'right' : undefined;
+}
 
 export function applyCustomBehavior<T extends BehaviorNode>(node: T, symbol?: {behavior?: SymbolBehavior}): T {
   if (!node.customId || !symbol?.behavior) return node;
@@ -49,7 +56,8 @@ export function validateSymbolMetadata(symbol: Record<string, unknown>) {
     b.defaultState !== undefined && !['open','closed'].includes(b.defaultState) ||
     b.cv !== undefined && (!Number.isFinite(b.cv) || b.cv < 0) ||
     b.measurement !== undefined && !['pressure','temperature','force','other'].includes(b.measurement) ||
-    b.unit !== undefined && (typeof b.unit !== 'string' || b.unit.length > 24))) throw new Error('Invalid symbol behavior.');
+    b.unit !== undefined && (typeof b.unit !== 'string' || b.unit.length > 24) ||
+    b.pumpOutlet != null && b.pumpOutlet !== 'left' && b.pumpOutlet !== 'right')) throw new Error('Invalid symbol behavior.');
   if (a !== undefined && (!a || typeof a !== 'object' || Array.isArray(a) || [a.activeColor,a.inactiveColor].some(c=>c !== undefined && (typeof c !== 'string' || !/^#[0-9a-f]{6}$/i.test(c))))) throw new Error('Invalid symbol state color.');
   for (const mark of (symbol.elements ?? []) as {visibleIn?: string}[]) {
     if (mark?.visibleIn !== undefined && !['both','active','inactive'].includes(mark.visibleIn)) throw new Error('Invalid shape state visibility.');
