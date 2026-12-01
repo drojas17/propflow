@@ -8,7 +8,7 @@ const extract=(source,name)=>{const start=source.search(new RegExp(`function ${n
 const context=vm.createContext({rotatePoint:(p,c,a)=>{const r=a*Math.PI/180,x=p.x-c.x,y=p.y-c.y;return{x:c.x+x*Math.cos(r)-y*Math.sin(r),y:c.y+x*Math.sin(r)+y*Math.cos(r)}},ventsToAmbient:n=>n.boundary==='ambient'||n.ventsToAmbient&&(n.kind!=='valve'||n.state==='open')})
 const behavior=readFileSync('src/symbolBehavior.ts','utf8')
 const inferred=app.slice(app.indexOf('function inferredPort('),app.indexOf('\n',app.indexOf('function inferredPort(')))
-vm.runInContext(stripTypeScriptTypes([inferred,extract(behavior,'reliefOpens'),...['trace','displacedReceiverTanks','sopFluidPreview'].map(n=>extract(app,n)),extract(model,'initialValve').split('\n')[0],extract(model,'sopState')].join('\n')),context)
+vm.runInContext(stripTypeScriptTypes([inferred,extract(behavior,'reliefOpens'),...['flowGraph','trace','displacedReceiverTanks','sopVentedEdges','sopFluidPreview'].map(n=>extract(app,n)),extract(model,'initialValve').split('\n')[0],extract(model,'sopState')].join('\n')),context)
 const n=(id,kind,extra={})=>({id,tag:id,kind,x:0,y:0,...extra})
 const nodes=[n('nitrogen','tank',{fluid:'GN2',pressure:1000,tankRole:'source'}),n('reg','regulator',{pressure:250}),n('tank','tank',{fluid:'IPA',fluidLocked:true,tankRole:'receiver'}),n('throttle','valve',{state:'open'}),n('vent','ambient',{boundary:'ambient'})]
 const edges=[['nitrogen','reg'],['reg','tank'],['tank','throttle'],['throttle','vent']].map(([from,to],i)=>({id:`e${i}`,from,to,fromPort:'right',toPort:'left'}))
@@ -45,6 +45,26 @@ assert(!reliefFlow(300,0).activeEdges.has('e2'),'an invalid setpoint cannot open
 assert(reliefFlow(300).activeEdges.has('e2'),'relief outlet remains open above cracking')
 const reverse=reliefEdges.map(e=>e.to==='rv'?{...e,toPort:'right'}:e.from==='rv'?{...e,fromPort:'left'}:e)
 assert(!context.trace(reliefNodes,reverse,true).activeEdges.has('e2'),'relief does not open from the outlet side')
+const loopNodes=[n('supply','tank',{tankRole:'source',fluid:'GN2',pressure:1000}),n('fill','valve'),n('check','control',{symbolType:'check-valve'}),n('tee','junction'),n('loop','custom'),n('vent','valve',{ventsToAmbient:true})]
+const loopEdges=[['supply','fill'],['fill','check'],['check','tee'],['tee','loop'],['loop','tee'],['tee','vent']].map(([from,to],i)=>({id:`loop${i}`,from,to,fromPort:'right',toPort:'left'}))
+const loopSop={initial:{fill:'closed',vent:'closed'},regulators:{},steps:[['open','fill'],['close','fill'],['open','vent'],['close','vent'],['open','fill'],['close','fill']].map(([type,target])=>({actions:[{type,target}]}))}
+const loopPreview=index=>context.sopFluidPreview(loopNodes,loopEdges,loopSop,index,context.sopState(loopNodes,loopSop,index))
+for(const id of ['loop2','loop3','loop4','loop5']){
+ assert(!loopPreview(-1).retained.has(id),'initial state has no retained fluid');
+ assert.equal(loopPreview(0).settled.edgeFluids.get(id),'GN2','open fill valve supplies the loop');
+ assert.equal(loopPreview(1).retained.get(id),'GN2','closing fill retains the loop fluid');
+ assert(!loopPreview(1).settled.activeEdges.has(id),'retained fluid has no supply-flow animation');
+ assert(!loopPreview(2).retained.has(id),'opening the vent clears the loop');
+ assert(!loopPreview(3).retained.has(id),'closing the vent does not restore discharged fluid');
+ assert.equal(loopPreview(5).retained.get(id),'GN2','the isolated loop retains fluid after a second fill');
+}
+assert(!loopPreview(2).retained.has('loop1'),'the fill-side pocket can drain forward through the check valve');
+const upstreamVentNodes=[...loopNodes,n('upstream','junction')];
+const upstreamVentEdges=loopEdges.map(e=>e.id==='loop1'?{...e,from:'upstream'}:e.id==='loop5'?{...e,from:'upstream'}:e);
+upstreamVentEdges.push({id:'fill-pocket',from:'fill',to:'upstream',fromPort:'right',toPort:'left'});
+const upstreamVent=context.sopFluidPreview(upstreamVentNodes,upstreamVentEdges,loopSop,2,context.sopState(upstreamVentNodes,loopSop,2));
+assert(!upstreamVent.retained.has('loop1'),'upstream vent drains the fill-side pocket');
+assert.equal(upstreamVent.retained.get('loop2'),'GN2','the loop cannot drain backward through the check valve');
 if(process.argv[2]){
  const project=JSON.parse(readFileSync(process.argv[2],'utf8'))
  const p=context.sopFluidPreview(project.nodes,project.edges,project.sop,12,context.sopState(project.nodes,project.sop,12))
@@ -55,4 +75,4 @@ if(process.argv[2]){
  assert.equal(context.sopFluidPreview(project.nodes,project.edges,project.sop,13,context.sopState(project.nodes,project.sop,13)).initial.nodeFluids.get(tank.id),'GN2')
  console.log('OSIRIS steps 13/14: FTV-1 starts IPA, settles GN2, and TK-1 retains GN2 after closing.')
 }
-console.log('SOP fluid checks passed: nitrogen displacement, closed/disabled supplies, check-valve direction, supply isolation, step inheritance, rewind and immutable drawing.')
+console.log('SOP fluid checks passed: nitrogen displacement, isolation, venting, check-valve direction, step inheritance, rewind and immutable drawing.')

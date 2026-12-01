@@ -137,6 +137,13 @@ function nextTag(prefix:string,nodes:Node[]){const escaped=prefix.replace(/[.*+?
 function nextContinuationTag(nodes:Node[]){const counts=new Map<number,number>();nodes.filter(n=>n.symbolType==='continuation').forEach(n=>{const id=Number(n.tag);if(Number.isInteger(id)&&id>0)counts.set(id,(counts.get(id)??0)+1)});const unmatched=[...counts].filter(([,count])=>count===1).map(([id])=>id).sort((a,b)=>a-b)[0];if(unmatched)return String(unmatched);let id=1;while((counts.get(id)??0)>=2)id++;return String(id)}
 type FlowLink={edgeId?:string;other:string;selfPort?:PortName;otherPort?:PortName}
 function inferredPort(node:Node|undefined,other:Node|undefined,explicit?:PortName):PortName|undefined{if(explicit||!other||!node)return explicit;const local=rotatePoint(other,node,-(node.rotation??0)),dx=local.x-node.x,dy=local.y-node.y;return Math.abs(dx)>=Math.abs(dy)?(dx<0?'left':'right'):(dy<0?'top':'bottom')}
+function flowGraph(nodes:Node[],edges:Edge[]){
+ const byId=new Map(nodes.map(n=>[n.id,n])),adj=new Map<string,FlowLink[]>()
+ const link=(id:string,item:FlowLink)=>adj.set(id,[...(adj.get(id)??[]),item])
+ edges.forEach(edge=>{if(!edge.from||!edge.to)return;const from=byId.get(edge.from),to=byId.get(edge.to);if(!from||!to)return;link(edge.from,{edgeId:edge.id,other:edge.to,selfPort:inferredPort(from,to,edge.fromPort),otherPort:inferredPort(to,from,edge.toPort)});link(edge.to,{edgeId:edge.id,other:edge.from,selfPort:inferredPort(to,from,edge.toPort),otherPort:inferredPort(from,to,edge.fromPort)})})
+ const continuations=new Map<string,Node[]>();nodes.filter(n=>n.symbolType==='continuation').forEach(n=>continuations.set(n.tag,[...(continuations.get(n.tag)??[]),n]));continuations.forEach(group=>{for(let i=1;i<group.length;i++){link(group[0].id,{other:group[i].id});link(group[i].id,{other:group[0].id})}})
+ return {byId,adj};
+}
 function trace(nodes:Node[],edges:Edge[],respectValveState:boolean,receiverFluids?:ReadonlyMap<string,string>){
  // SOP-only contents overrides are local to the preview, never the drawing.
  if(receiverFluids)nodes=nodes.map(n=>receiverFluids.has(n.id)?{...n,fluid:receiverFluids.get(n.id)}:n)
@@ -145,10 +152,7 @@ function trace(nodes:Node[],edges:Edge[],respectValveState:boolean,receiverFluid
  edges=edges.map(e=>({...e,from:e.fromPort==='actuator'?`${e.from}:actuator`:e.from,to:e.toPort==='actuator'?`${e.to}:actuator`:e.to}));
  nodes=[...nodes,...actuators.map(n=>({id:`${n.id}:actuator`,kind:'ambient' as const,boundary:'ambient' as const,tag:'',x:n.x,y:n.y}))];
  const edgeOrigins=new Map(edges.map(e=>[e.id,e.from])),edgeDirections=new Map<string,1|-1>();
- const byId=new Map(nodes.map(n=>[n.id,n])),adj=new Map<string,FlowLink[]>()
- const link=(id:string,item:FlowLink)=>adj.set(id,[...(adj.get(id)??[]),item])
- edges.forEach(edge=>{if(!edge.from||!edge.to)return;const from=byId.get(edge.from),to=byId.get(edge.to);if(!from||!to)return;link(edge.from,{edgeId:edge.id,other:edge.to,selfPort:inferredPort(from!,to,edge.fromPort),otherPort:inferredPort(to!,from,edge.toPort)});link(edge.to,{edgeId:edge.id,other:edge.from,selfPort:inferredPort(to!,from,edge.toPort),otherPort:inferredPort(from!,to,edge.fromPort)})})
- const continuations=new Map<string,Node[]>();nodes.filter(n=>n.symbolType==='continuation').forEach(n=>continuations.set(n.tag,[...(continuations.get(n.tag)??[]),n]));continuations.forEach(group=>{for(let i=1;i<group.length;i++){link(group[0].id,{other:group[i].id});link(group[i].id,{other:group[0].id})}})
+ const {byId,adj}=flowGraph(nodes,edges);
  const tankSources=nodes.filter(n=>n.kind==='tank'&&(n.tankRole==='source'||n.boundary==='supply'||n.transientSource)),exhaustSources=nodes.filter(n=>n.fluid==='Exhaust'&&n.kind!=='junction'&&n.boundary!=='ambient'&&!tankSources.some(source=>source.id===n.id)),sources=[...tankSources,...exhaustSources].sort((a,b)=>(b.pressure??0)-(a.pressure??0)),nodeFluids=new Map<string,string>(),edgeFluids=new Map<string,string>()
  sources.forEach(source=>nodeFluids.set(source.id,source.fluid??'GN2'))
  const nitrogenTanks=new Set<string>(),reliefInlets=new Map<string,number>()
@@ -183,13 +187,50 @@ function displacedReceiverTanks(nodes:Node[],edges:Edge[],flow:ReturnType<typeof
  for(const tank of flow.nitrogenTanks){const queue=[tank],seen=new Set<string>();while(queue.length){const id=queue.shift()!;if(seen.has(id))continue;seen.add(id);const n=byId.get(id);if(!n||n.kind==='valve'&&n.state!=='open'||n.kind==='regulator'&&!(n.pressure!>0))continue;if(id!==tank&&n.kind==='tank')continue;if(n.symbolType==='relief-valve'&&!reliefOpens(n.crackingPressure,flow.reliefInlets.get(n.id)))continue;if(ventsToAmbient(n)){displaced.add(tank);break}queue.push(...(outgoing.get(id)??[]))}}
  return displaced;
 }
+function sopVentedEdges(nodes:Node[],edges:Edge[],reliefInlets:ReadonlyMap<string,number>){
+ const {byId,adj}=flowGraph(nodes,edges);
+ const queue:{id:string;outPort?:PortName;atVent?:boolean}[]=nodes.filter(ventsToAmbient).map(n=>({id:n.id,atVent:true}));
+ const visited=new Set<string>(),vented=new Set<string>();
+ // Walk backward from each outlet so one-way devices only drain their inlet side.
+ for(let i=0;i<queue.length;i++){
+  const {id,outPort,atVent}=queue[i],key=`${id}:${atVent?'vent':outPort??''}`,node=byId.get(id)!;
+  if(visited.has(key))continue;
+  visited.add(key);
+  if(node.kind==='valve'&&node.state!=='open')continue;
+  const relief=node.symbolType==='relief-valve';
+  if(relief&&!reliefOpens(node.crackingPressure,reliefInlets.get(id)))continue;
+  if(node.kind==='regulator'&&!(Number.isFinite(node.pressure)&&(node.pressure??0)>0))continue;
+  const oneWay=relief||node.symbolType==='check-valve'||node.kind==='regulator';
+  if(oneWay&&!atVent&&outPort!=='right')continue;
+  for(const link of adj.get(id)??[]){
+   if(oneWay&&link.selfPort!=='left')continue;
+   if(link.edgeId)vented.add(link.edgeId);
+   queue.push({id:link.other,outPort:link.otherPort});
+  }
+ }
+ return vented;
+}
 function sopFluidPreview(nodes:Node[],edges:Edge[],document:SopDocument,index:number,current:Node[]){
  const contents=new Map<string,string>();
+ const processEdges=edges.filter(e=>e.fromPort!=='actuator'&&e.toPort!=='actuator');
+ const filled=new Map<string,string>();
+ const previewStep=(state:Node[])=>{
+  const initial=trace(state,edges,true,contents),displaced=displacedReceiverTanks(state,edges,initial);
+  for(const id of displaced)contents.set(id,'GN2');
+  const settled=displaced.size?trace(state,edges,true,contents):initial;
+  const vented=sopVentedEdges(state,processEdges,settled.reliefInlets);
+  const retained=new Map<string,string>();
+  for(const edge of processEdges){
+   const fluid=settled.edgeFluids.get(edge.id),previous=filled.get(edge.id);
+   if(fluid)filled.set(edge.id,fluid);
+   else if(vented.has(edge.id))filled.delete(edge.id);
+   else if(previous)retained.set(edge.id,previous);
+  }
+  return {initial,settled,displaced,retained};
+ };
  // Replay preceding steps so direct selection, rewind and reload agree.
- for(let i=-1;i<index;i++){const state=sopState(nodes,document,i),flow=trace(state,edges,true,contents);for(const id of displacedReceiverTanks(state,edges,flow))contents.set(id,'GN2')}
- const initial=trace(current,edges,true,contents),displaced=displacedReceiverTanks(current,edges,initial);
- for(const id of displaced)contents.set(id,'GN2');
- return{initial,settled:trace(current,edges,true,contents),displaced};
+ for(let i=-1;i<index;i++)previewStep(sopState(nodes,document,i));
+ return previewStep(current);
 }
 function deleteDiagramEntities(nodes:Node[],edges:Edge[],nodeIds:string[],edgeIds:string[]){
  const deletedNodes=new Set(nodeIds),deletedEdges=new Set(edgeIds),affected=new Set<string>();
@@ -400,7 +441,7 @@ function SopDiagram({nodes,edges,pressureLabel,changed,playing,onPick,size,custo
  const [settledKey,setSettledKey]=useState('');
  useEffect(()=>{setSettledKey('');const timer=setTimeout(()=>setSettledKey(transitionKey),Math.max(100,speed*650));return()=>clearTimeout(timer)},[transitionKey,speed]);
  const flow=settledKey===transitionKey?preview.settled:preview.initial,pressure=roughSopPressures(nodes,edges),pressureLabels=sopPressureLabels(nodes,edges),controlEdges=actuatorEdges(nodes,edges);
- return <svg width={size.w} height={size.h} viewBox={`0 0 ${size.w} ${size.h}`}>{edges.map(e=><path key={e.id} className={playing&&flow.activeEdges.has(e.id)?(controlEdges.has(e.id)?'sop-control-flow':'sop-flow'):''} style={{animationDirection:flow.edgeDirections.get(e.id)===-1?'reverse':'normal'}} d={pointsPath(edgeRoute(e,nodes))} strokeDasharray={controlEdges.has(e.id)?'10 4 2 4':undefined} fill="none" stroke={controlEdges.has(e.id)?(flow.activeEdges.has(e.id)?'#b3dfa5':'var(--sop-inactive-pipe,#46534d)'):flow.activeEdges.has(e.id)?colors[flow.edgeFluids.get(e.id)??'GN2']:'var(--sop-inactive-pipe,#46534d)'} strokeWidth="3"/>)}{nodes.map(n=><g key={n.id}>{changed.has(n.id)&&<circle cx={n.x} cy={n.y} r={Math.max(...radius(n))+12} fill="var(--sop-change-fill,#ffe18c18)" stroke="var(--sop-change,#ffe18c)" strokeWidth="2"/>}<Symbol pressureLabel={pressureLabel} networkNodes={nodes} edges={edges} n={{...n,fluid:flow.nodeFluids.get(n.id)??n.fluid,ventsToAmbient:n.ventsToAmbient&&(n.symbolType!=='relief-valve'||reliefOpens(n.crackingPressure,flow.reliefInlets.get(n.id)))}} selected={false} connecting={false} energized={flow.activeNodes.has(n.id)} detail="schematic" label={autoLabelPosition(n,nodes,edges)} custom={customs.find(s=>s.id===n.customId)} override={n.symbolType?overrides[n.symbolType]??editableBuiltIns[n.symbolType]:undefined} onDown={()=>{}} onClick={()=>onPick(n.id)} onPortDown={()=>{}} onLabelDown={()=>{}}/>{(n.symbolType==='relief-valve'||isPressureInstrument(n)&&pressure.has(n.id))&&<text x={pressureLabels.get(n.id)?.x} y={pressureLabels.get(n.id)?.y} textAnchor="middle" fill="var(--sop-pressure,#ffc979)" fontSize="10" style={{paintOrder:'stroke',stroke:'var(--sop-canvas,#0a1219)',strokeWidth:4,pointerEvents:'none'}}>{n.symbolType==='relief-valve'?(n.crackingPressure===undefined?'Cracking pressure unset':reliefOpens(n.crackingPressure,flow.reliefInlets.get(n.id))?(n.ventsToAmbient?'Venting':'Open'):`Closed · ${n.crackingPressure} ${pressureLabelFor(n,pressureLabel)}`):`≈ ${Math.round(pressure.get(n.id)!)} ${pressureLabelFor(n,pressureLabel)}`}</text>}</g>)}<ActuatorMarkers nodes={nodes} edges={edges}/></svg>
+ return <svg width={size.w} height={size.h} viewBox={`0 0 ${size.w} ${size.h}`}>{edges.map(e=>{const supplied=flow.activeEdges.has(e.id),retained=preview.retained.get(e.id),fluid=flow.edgeFluids.get(e.id)??retained;return <path key={e.id} data-fluid-state={supplied?'supplied':retained?'retained':undefined} className={playing&&supplied?(controlEdges.has(e.id)?'sop-control-flow':'sop-flow'):''} style={{animationDirection:flow.edgeDirections.get(e.id)===-1?'reverse':'normal'}} d={pointsPath(edgeRoute(e,nodes))} strokeDasharray={controlEdges.has(e.id)?'10 4 2 4':undefined} fill="none" stroke={controlEdges.has(e.id)?(supplied?'#b3dfa5':'var(--sop-inactive-pipe,#46534d)'):fluid?colors[fluid]:'var(--sop-inactive-pipe,#46534d)'} strokeWidth="3"/>})}{nodes.map(n=><g key={n.id}>{changed.has(n.id)&&<circle cx={n.x} cy={n.y} r={Math.max(...radius(n))+12} fill="var(--sop-change-fill,#ffe18c18)" stroke="var(--sop-change,#ffe18c)" strokeWidth="2"/>}<Symbol pressureLabel={pressureLabel} networkNodes={nodes} edges={edges} n={{...n,fluid:flow.nodeFluids.get(n.id)??n.fluid,ventsToAmbient:n.ventsToAmbient&&(n.symbolType!=='relief-valve'||reliefOpens(n.crackingPressure,flow.reliefInlets.get(n.id)))}} selected={false} connecting={false} energized={flow.activeNodes.has(n.id)} detail="schematic" label={autoLabelPosition(n,nodes,edges)} custom={customs.find(s=>s.id===n.customId)} override={n.symbolType?overrides[n.symbolType]??editableBuiltIns[n.symbolType]:undefined} onDown={()=>{}} onClick={()=>onPick(n.id)} onPortDown={()=>{}} onLabelDown={()=>{}}/>{(n.symbolType==='relief-valve'||isPressureInstrument(n)&&pressure.has(n.id))&&<text x={pressureLabels.get(n.id)?.x} y={pressureLabels.get(n.id)?.y} textAnchor="middle" fill="var(--sop-pressure,#ffc979)" fontSize="10" style={{paintOrder:'stroke',stroke:'var(--sop-canvas,#0a1219)',strokeWidth:4,pointerEvents:'none'}}>{n.symbolType==='relief-valve'?(n.crackingPressure===undefined?'Cracking pressure unset':reliefOpens(n.crackingPressure,flow.reliefInlets.get(n.id))?(n.ventsToAmbient?'Venting':'Open'):`Closed · ${n.crackingPressure} ${pressureLabelFor(n,pressureLabel)}`):`≈ ${Math.round(pressure.get(n.id)!)} ${pressureLabelFor(n,pressureLabel)}`}</text>}</g>)}<ActuatorMarkers nodes={nodes} edges={edges}/></svg>
 }
 export default function App(){
  const publicOnly=isPublicMode()
