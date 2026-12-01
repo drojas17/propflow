@@ -148,45 +148,52 @@ export async function loadLibrary(): Promise<LibraryDoc | null> {
   return (data?.data as LibraryDoc | undefined) ?? null;
 }
 
-export async function saveLibraryDoc(library: LibraryDoc): Promise<void> {
+type StoredLibrary = Partial<LibraryDoc> & {parts?: Part[]};
+
+async function updateLibraryData(
+  change: (previous: StoredLibrary) => StoredLibrary,
+  failure: string,
+): Promise<{data: StoredLibrary; updatedAt: string | null}> {
   const sb = requireSupabase();
-  // Compare-and-swap prevents two projects saving together from losing additions.
   for (let attempt = 0; attempt < 5; attempt++) {
-    const { data, error: readError } = await sb.from('global_library').select('data,updated_at').eq('id', 1).maybeSingle();
+    const { data, error: readError } = await sb.from('global_library').select('data,updated_at').eq('id', 1)
+      .abortSignal(AbortSignal.timeout(15000)).maybeSingle();
     if (readError) throw readError;
-    const previous = (data?.data ?? {}) as Partial<LibraryDoc>;
-    const merged = { ...previous, ...library, customSymbols: mergeCustomSymbols(
-      (previous.customSymbols ?? []) as { id: string }[], library.customSymbols as { id: string }[]
-    ) };
-    const nextTime = Math.max(Date.now(), Date.parse(data?.updated_at ?? '') + 1 || 0);
-    const row = { id: 1, data: merged, updated_at: new Date(nextTime).toISOString() };
+    const previous = (data?.data ?? {}) as StoredLibrary;
+    const merged = change(previous);
+    if (data && merged === previous) return {data: previous, updatedAt: data.updated_at};
+    const nextTime = Math.max(Date.now(), (Date.parse(data?.updated_at ?? '') || 0) + 1);
+    const row = {id: 1, data: merged, updated_at: new Date(nextTime).toISOString()};
     if (!data) {
-      const { error } = await sb.from('global_library').insert(row);
-      if (!error) return;
-      if (error.code === '23505') continue;
-      throw error;
+      const { error } = await sb.from('global_library').insert(row).abortSignal(AbortSignal.timeout(15000));
+      if (error?.code === '23505') continue;
+      if (error) throw error;
+    } else {
+      let update = sb.from('global_library').update(row).eq('id', 1);
+      update = data.updated_at == null ? update.is('updated_at', null) : update.eq('updated_at', data.updated_at);
+      const { data: saved, error } = await update.select('id').abortSignal(AbortSignal.timeout(15000));
+      if (error) throw error;
+      if (!saved?.length) continue;
     }
-    let update = sb.from('global_library').update(row).eq('id', 1);
-    update = data.updated_at == null ? update.is('updated_at', null) : update.eq('updated_at', data.updated_at);
-    const { data: saved, error } = await update.select('id');
-    if (error) throw error;
-    if (saved?.length) return;
+    return {data: merged, updatedAt: row.updated_at};
   }
-  throw new Error('The shared symbol library changed while saving. Please save the symbol again.');
+  throw new Error(failure);
+}
+
+export async function saveLibraryDoc(library: LibraryDoc): Promise<void> {
+  await updateLibraryData(previous => ({
+    ...previous,
+    ...library,
+    customSymbols: mergeCustomSymbols(
+      (previous.customSymbols ?? []) as {id: string}[], library.customSymbols as {id: string}[]
+    ),
+  }), 'The shared symbol library changed while saving. Please save the symbol again.');
 }
 
 export async function saveTourReference(tourReference: { nodes: unknown[]; edges: unknown[] }): Promise<void> {
-  const sb = requireSupabase();
-  const { data } = await sb.from('global_library').select('data').eq('id', 1).maybeSingle();
-  const merged = { ...((data?.data as Record<string, unknown> | undefined) ?? {}), tourReference };
-  const { error } = await sb
-    .from('global_library')
-    .upsert({ id: 1, data: merged, updated_at: new Date().toISOString() }, { onConflict: 'id' });
-  if (error) throw error;
+  await updateLibraryData(previous => ({...previous,tourReference}), 'The library changed while saving the practice diagram. Try again.');
 }
 
-// Row 1 belongs to the symbol library and Training Lab.
-const INVENTORY_LIBRARY_ID = 2;
 export interface InventorySnapshot {
   parts: Part[];
   updatedAt: string | null;
@@ -194,38 +201,23 @@ export interface InventorySnapshot {
 
 export async function loadSharedInventory(): Promise<InventorySnapshot | null> {
   const { data, error } = await requireSupabase().from('global_library')
-    .select('data,updated_at').eq('id', INVENTORY_LIBRARY_ID)
+    .select('parts:data->parts,updated_at').eq('id', 1)
     .abortSignal(AbortSignal.timeout(15000)).maybeSingle();
   if (error) throw error;
   if (!data) return null;
-  const parts = (data.data as {parts?: unknown} | null)?.parts;
+  const parts: unknown = data.parts;
+  if (parts == null) return null;
   if (!Array.isArray(parts)) throw new Error('Invalid shared inventory.');
   return {parts: parts.filter(isInventoryPart), updatedAt: data.updated_at};
 }
 
 async function writeSharedInventory(change: InventoryChange): Promise<InventorySnapshot> {
-  const sb = requireSupabase();
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const previous = await loadSharedInventory();
-    const current = previous?.parts ?? [];
+  const saved = await updateLibraryData(previous => {
+    const current = previous.parts ?? [];
     const parts = applyInventoryChange(current, change);
-    if (previous && parts === current) return previous;
-    const updatedAt = new Date(Math.max(Date.now(), (Date.parse(previous?.updatedAt ?? '') || 0) + 1)).toISOString();
-    const row = { id: INVENTORY_LIBRARY_ID, data: {parts}, updated_at: updatedAt };
-    if (!previous) {
-      const { error } = await sb.from('global_library').insert(row).abortSignal(AbortSignal.timeout(15000));
-      if (error?.code === '23505') continue;
-      if (error) throw error;
-    } else {
-      let update = sb.from('global_library').update(row).eq('id', INVENTORY_LIBRARY_ID);
-      update = previous.updatedAt == null ? update.is('updated_at', null) : update.eq('updated_at', previous.updatedAt);
-      const { data, error } = await update.select('id').abortSignal(AbortSignal.timeout(15000));
-      if (error) throw error;
-      if (!data?.length) continue;
-    }
-    return {parts, updatedAt};
-  }
-  throw new Error('The shared inventory changed while saving. Try again.');
+    return previous.parts && parts === current ? previous : {...previous,parts};
+  }, 'The shared inventory changed while saving. Try again.');
+  return {parts: saved.data.parts ?? [], updatedAt: saved.updatedAt};
 }
 
 let inventoryBootstrap: Promise<InventorySnapshot> | undefined;
