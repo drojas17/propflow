@@ -36,9 +36,12 @@ assert.equal(appearanceColor(heaterSymbol.appearance,true,'#ffffff'),'#ff8800')
 const payload={format:'propflow-project',version:2,projectName:'Behavior test',nodes:[heater],edges:[],shapes:[],canvasSize:{w:850,h:580},sop:doc,customSymbols:[heaterSymbol]}
 const file=value=>({size:100,name:'test.json',text:async()=>JSON.stringify(value)})
 const parsed=await parseProjectFile(file(payload)),appended=prepareProjectAppend(parsed.doc)
-const relief={...base,id:'rv',kind:'control',symbolType:'relief-valve',crackingPressure:125.5}
+const relief={...base,id:'rv',kind:'control',symbolType:'relief-valve',crackingPressure:125.5,pressureLabelUnit:'psia'}
 const reliefProject=await parseProjectFile(file({...payload,nodes:[heater,relief]}))
-assert.equal(prepareProjectAppend(reliefProject.doc).plans[0].nodes[1].crackingPressure,125.5)
+const appendedRelief=prepareProjectAppend(reliefProject.doc).plans[0].nodes[1]
+assert.equal(appendedRelief.crackingPressure,125.5)
+assert.equal(appendedRelief.pressureLabelUnit,'psia')
+await assert.rejects(parseProjectFile(file({...payload,nodes:[heater,{...relief,pressureLabelUnit:'bar'}]})),/Invalid pressure label unit/)
 for(const invalid of [0,-1,'125',null])await assert.rejects(parseProjectFile(file({...payload,nodes:[heater,{...relief,crackingPressure:invalid}]})),/Invalid relief valve cracking pressure/)
 assert.deepEqual(parsed.doc.customSymbols,[heaterSymbol])
 assert.equal(appended.plans[0].nodes[0].customId,appended.customSymbols[0].id)
