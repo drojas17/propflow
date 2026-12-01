@@ -1,5 +1,6 @@
 export {stateLabel} from './symbolBehavior'
-export type SopNode={id:string;tag:string;kind:string;measurement?:string;unit?:string;symbolType?:string;state?:'open'|'closed';pressure?:number;crackingPressure?:number;fluid?:string;fluidLocked?:boolean;tankRole?:string;boundary?:string;ventsToAmbient?:boolean;x:number;y:number;rotation?:number;connectedSolenoidId?:string;transientSource?:boolean}
+export type PressureLabelUnit='psig'|'psia'
+export type SopNode={id:string;tag:string;kind:string;measurement?:string;unit?:string;symbolType?:string;state?:'open'|'closed';pressure?:number;pressureLabelUnit?:PressureLabelUnit;crackingPressure?:number;fluid?:string;fluidLocked?:boolean;tankRole?:string;boundary?:string;ventsToAmbient?:boolean;x:number;y:number;rotation?:number;connectedSolenoidId?:string;transientSource?:boolean}
 export type SopAction={id:string;type:'open'|'close'|'on'|'off'|'regulator'|'wait'|'verify'|'instruction';target:string;name:string;value:number;text:string}
 export type SopStep={id:string;title:string;role:string;actions:SopAction[];sectionId?:string}
 export type SopDocument={title:string;initial:Record<string,'open'|'closed'>;regulators:Record<string,number>;safing?:Record<string,'open'|'closed'>;steps:SopStep[];sections?:{id:string;title:string}[];sidebarWidth?:number}
@@ -43,10 +44,21 @@ export function setSopComponentActions(doc:SopDocument,index:number,updates:SopA
  })];
  return{...doc,steps:doc.steps.map((s,i)=>i===index?{...s,actions}:s)};
 }
-export function sopSentence(action:SopAction,nodes:SopNode[]){
+export function pressureLabelFor(node?: Pick<SopNode,'pressureLabelUnit'>, fallback:PressureLabelUnit='psig'){
+ return node?.pressureLabelUnit??fallback;
+}
+export function sopMeasurementUnit(node?:SopNode, fallback:PressureLabelUnit='psig'){
+ if(node?.measurement&&node.measurement!=='pressure'&&node.unit!==undefined)return node.unit;
+ if(node?.pressureLabelUnit)return node.pressureLabelUnit;
+ if(node?.unit&&node.unit.toLowerCase()!=='psi')return node.unit;
+ if(node?.symbolType==='thermocouple')return '°C';
+ if(node?.symbolType==='load-cell')return 'N';
+ return pressureLabelFor(node,fallback);
+}
+export function sopSentence(action:SopAction,nodes:SopNode[],pressureLabel:PressureLabelUnit='psig'){
  const node=nodes.find(n=>n.id===action.target),tag=node?.tag??'[missing component]',name=action.name.trim()|| (action.type==='regulator'?'line':action.type==='verify'?'instrument':action.type==='on'||action.type==='off'?'device':'valve');
  if(node?.symbolType==='pneumatic-ball'&&(action.type==='open'||action.type==='close')){const solenoid=nodes.find(n=>n.id===node.connectedSolenoidId);return `${action.type==='open'?'Open':'Close'} ${name} (${tag}${solenoid?` [${solenoid.tag}]`:''}).`}
- switch(action.type){case 'on':case 'off':return `Turn ${action.type} the ${name} (${tag}).`;case 'open':case 'close':return `${action.type==='open'?'Open':'Close'} the ${name} (${tag}).`;case 'regulator':return `Set the ${name} regulator (${tag}) to ${action.value} psi.`;case 'wait':return `Wait ${action.value} seconds.`;case 'verify':return `Verify that ${name} (${tag}) reads ${action.value} ${node?.unit??(node?.symbolType==='thermocouple'?'°C':node?.symbolType==='load-cell'?'N':'psi')}.`;case 'instruction':return action.text.trim();}
+ switch(action.type){case 'on':case 'off':return `Turn ${action.type} the ${name} (${tag}).`;case 'open':case 'close':return `${action.type==='open'?'Open':'Close'} the ${name} (${tag}).`;case 'regulator':return `Set the ${name} regulator (${tag}) to ${action.value} ${pressureLabelFor(node,pressureLabel)}.`;case 'wait':return `Wait ${action.value} seconds.`;case 'verify':return `Verify that ${name} (${tag}) reads ${action.value} ${sopMeasurementUnit(node,pressureLabel)}.`;case 'instruction':return action.text.trim();}
 }
 export function sopState<T extends SopNode>(nodes:T[],doc:SopDocument,index:number){
  const states=new Map(nodes.filter(n=>n.kind==='valve'||n.kind==='electrical').map(n=>[n.id,initialValve(n,doc)])),regulators={...doc.regulators};

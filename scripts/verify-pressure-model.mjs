@@ -63,6 +63,10 @@ for(const [sourcePsig,opens] of [[699,false],[699.25,true],[700,true]]){
  const relief=m.solvePath(reliefPath,reliefNodes,{...inputs,sourcePsig,flow:0})
  assert.equal(relief.valid,opens)
  assert.match(relief.rows.at(-1).model,opens?/Venting/:/Closed/)
+ const relabeled=m.solvePath(reliefPath,reliefNodes,{...inputs,sourcePsig,flow:0},'psia')
+ assert.equal(relabeled.outlet,relief.outlet)
+ assert.equal(relabeled.valid,relief.valid)
+ assert.match(relabeled.rows.at(-1).model,/699\.25 psia$/)
 }
 assert(!m.solvePath(reliefPath,reliefNodes.map(n=>({...n,crackingPressure:undefined})),{...inputs,flow:0}).valid)
 const doc={title:'test',initial:{v:'closed'},regulators:{},steps:[{id:'1',title:'Open',role:'operator',actions:[{id:'a',type:'open',target:'v',name:'',value:0,text:''}]}]}

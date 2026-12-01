@@ -1,5 +1,5 @@
 import nitrogen from './nitrogenProperties.json'
-import type {SopNode} from './sopModel'
+import type {SopNode,PressureLabelUnit} from './sopModel'
 
 export const PSI=6894.757293168, ATM=101325, R_N2=296.803, GAMMA=1.4
 export type Material='stainless'|'copper'
@@ -60,7 +60,7 @@ export function nitrogenProperties(t:number,p:number){
 export type CaseInputs={flow:number;temperatureK:number;lengthM:number;idIn:number;material:Material;roughnessMm:number;useDiagram:boolean;fluid:'nitrogen'|'liquid';density:number;viscosity:number;sourcePsig:number}
 export type LadderRow={id:string;label:string;pressure:number|null;drop:number|null;model:string;re?:number;factor?:number;mach?:number}
 export type LadderResult={rows:LadderRow[];warnings:string[];outlet:number|null;loss:number;valid:boolean}
-export function solvePath(path:HydraulicPath,nodes:HydraulicNode[],c:CaseInputs):LadderResult{
+export function solvePath(path:HydraulicPath,nodes:HydraulicNode[],c:CaseInputs,pressureLabel:PressureLabelUnit='psig'):LadderResult{
  const rows:LadderRow[]=[],warnings:string[]=[],byId=new Map(nodes.map(n=>[n.id,n])),positive=(v:number)=>Number.isFinite(v)&&v>0
  let p=c.sourcePsig*PSI+ATM,loss=0,valid=true,blocked=false,gasReference=p,gasFriction=0
  const result=():LadderResult=>({rows,warnings:[...new Set(warnings)],outlet:blocked||!valid?null:(p-ATM)/PSI,loss,valid:valid&&!blocked})
@@ -86,7 +86,7 @@ export function solvePath(path:HydraulicPath,nodes:HydraulicNode[],c:CaseInputs)
    const setting=n.crackingPressure
    const open=setting!==undefined&&Number.isFinite(setting)&&setting>0&&p>=setting*PSI+ATM
    const status=open?(n.ventsToAmbient?'Venting':'Open'):'Closed'
-   const label=setting===undefined?'Cracking pressure unset':`${status} · cracks at ${setting} psig`
+   const label=setting===undefined?'Cracking pressure unset':`${status} · cracks at ${setting} ${pressureLabel}`
    push(n.id,`${n.tag} inlet`,label)
    if(!open){blocked=true;warnings.push(`${n.tag}: ${label.toLowerCase()}.`);continue}
    if(i<path.nodes.length-1&&c.flow>0){blocked=true;warnings.push(`${n.tag}: relief discharge capacity is unavailable for the requested flow.`)}

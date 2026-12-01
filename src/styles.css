@@ -95,3 +95,11 @@ body.panel-open aside.right{display:none}
     background:#3a5a6e;
   }
 }
+
+.app > header .default-pressure-label {
+  flex: 0 0 auto;
+  width: auto;
+  margin-left: 8px;
+  padding: 4px 6px;
+  font-size: 12px;
+}

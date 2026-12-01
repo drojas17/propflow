@@ -30,7 +30,11 @@ assert.equal(stateLabel(sopState([heater],doc,1)[0]),'Off')
 assert.match(sopSentence(doc.steps[0].actions[0],[heater]),/^Turn on/)
 assert.deepEqual(sopProblems(doc,[heater]),[])
 assert(sopProblems({...doc,steps:[{...doc.steps[0],actions:[action('open','heater')]}]},[heater]).length)
-assert.match(sopSentence({...action('verify','tc'),value:80},[sensor]),/80 °C/)
+assert.match(sopSentence({...action('verify','tc'),value:80},[sensor],'psia'),/80 °C/)
+const gauge={...base,id:'gauge',kind:'sensor',symbolType:'gauge'}
+const regulator={...base,id:'reg',kind:'regulator',pressureLabelUnit:'psig'}
+assert.match(sopSentence({...action('verify','gauge'),value:80},[gauge],'psia'),/80 psia/)
+assert.match(sopSentence({...action('regulator','reg'),value:80},[regulator],'psia'),/80 psig/)
 assert(!shapeVisible({visibleIn:'active'},false));assert(shapeVisible({visibleIn:'inactive'},false));assert(shapeVisible({},true))
 assert.equal(appearanceColor(heaterSymbol.appearance,true,'#ffffff'),'#ff8800')
 const payload={format:'propflow-project',version:2,projectName:'Behavior test',nodes:[heater],edges:[],shapes:[],canvasSize:{w:850,h:580},sop:doc,customSymbols:[heaterSymbol]}
