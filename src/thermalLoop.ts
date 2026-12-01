@@ -19,19 +19,29 @@ export type LoopInputs = {
 }
 
 export function isLoopComponent(node: HydraulicNode) {
-  return ['custom', 'fitting', 'control', 'sensor'].includes(node.kind)
+  return (['custom', 'fitting', 'control', 'sensor'].includes(node.kind)
+      || (node.kind === 'electrical' && node.symbolType === 'custom'))
     && node.boundary !== 'ambient' && !node.ventsToAmbient
     && !['relief-valve', 'check-valve', 'burst-disk', 'continuation'].includes(node.symbolType ?? '')
 }
 
-export function checkLoopRoute(nodes: HydraulicNode[], edges: HydraulicEdge[], selection: LoopSelection, fluid: LoopInputs['fluid']) {
+export function isLoopVessel(node: HydraulicNode) {
+  return node.kind === 'tank' && node.tankRole === 'receiver' && !node.boundary && !node.ventsToAmbient
+}
+
+function portAt(edge: HydraulicEdge, nodeId: string) {
+  return edge.from === nodeId ? edge.fromPort : edge.toPort
+}
+
+export function checkLoopRoute(nodes: HydraulicNode[], edges: HydraulicEdge[], selection: LoopSelection, fluid: LoopInputs['fluid'], vesselId = '') {
   const selected = loopRoles.map(role => selection[role])
-  const compatible = nodes.filter(node => node.kind !== 'electrical'
-    && node.kind !== 'tank' && node.kind !== 'regulator'
+  const compatible = nodes.filter(node => (node.kind !== 'electrical' || selected.includes(node.id))
+    && (node.kind !== 'tank' || (node.id === vesselId && isLoopVessel(node)))
+    && node.kind !== 'regulator' && node.kind !== 'ambient'
     && !['supply', 'ambient'].includes(node.boundary ?? '') && !node.ventsToAmbient
     && !['relief-valve', 'burst-disk'].includes(node.symbolType ?? '')
-    && (node.kind !== 'valve' || (node.state === 'open' && node.symbolType !== 'solenoid'))
-    && (!node.fluidLocked || !node.fluid ||
+    && (node.kind !== 'valve' || node.state === 'open')
+    && (node.id === vesselId || !node.fluidLocked || !node.fluid ||
       (fluid === 'nitrogen' ? ['gn2', 'n2', 'nitrogen'] : ['ghe', 'he', 'helium']).includes(node.fluid.toLowerCase())))
   if (selected.some(id => !nodes.some(node => node.id === id && isLoopComponent(node)))) {
     return 'Select the three components on this diagram.'
@@ -40,9 +50,13 @@ export function checkLoopRoute(nodes: HydraulicNode[], edges: HydraulicEdge[], s
   if (selected.some(id => !compatible.some(node => node.id === id))) {
     return 'A selected component is incompatible with the case fluid or loop boundary.'
   }
-  // The allowed network is already filtered for fluid. Route search compares locks to
-  // its starting node, which may be a custom symbol without a fluid assignment.
-  const process = compatible.map(node => ({...node, fluidLocked: false}))
+  if (vesselId && !compatible.some(node => node.id === vesselId)) {
+    return 'Select a compatible flow-through vessel or clear the vessel selection.'
+  }
+  // Only explicit role selections can carry process flow through a custom
+  // electrical symbol or a receiver. The network is already filtered for fluid.
+  const process = compatible.map(node => ({...node, fluidLocked: false,
+    kind: node.kind === 'electrical' || node.id === vesselId ? 'custom' : node.kind}))
   const usedInterior = new Set<string>()
   const arrivals = new Map<string, string>()
   const departures = new Map<string, string>()
@@ -50,8 +64,23 @@ export function checkLoopRoute(nodes: HydraulicNode[], edges: HydraulicEdge[], s
     const from = selection[role]
     const to = selection[loopNext[role]]
     const search = findPaths(process.filter(node => !selected.includes(node.id) || node.id === from || node.id === to), edges, from, to)
-    if (search.truncated || search.paths.length > 1) return 'A loop leg has multiple possible paths. Isolate the intended path in the selected procedure state.'
-    const path = search.paths[0]
+    if (search.truncated) return 'The loop route search reached its limit. Isolate the intended path in the selected procedure state.'
+    const paths = search.paths.filter(path => {
+      const index = vesselId ? path.nodes.indexOf(vesselId) : -1
+      if (index < 0) return true
+      const inlet = portAt(path.edges[index - 1], vesselId)
+      const outlet = portAt(path.edges[index], vesselId)
+      return inlet && outlet && inlet !== outlet
+    })
+    const portPairs = new Set(paths.map(path => JSON.stringify([
+      portAt(path.edges[0], from), portAt(path.edges[path.edges.length - 1], to),
+    ])))
+    if (portPairs.size > 1) return 'A loop leg uses different possible port pairs. Isolate the intended path in the selected procedure state.'
+    // Parallel paths on the same ports share the entered effective leg loss.
+    const vesselPaths = vesselId ? paths.filter(path => path.nodes.includes(vesselId)) : []
+    const candidates = vesselPaths.length ? vesselPaths : paths
+    const path = candidates.reduce<(typeof paths)[number] | undefined>(
+      (shortest, candidate) => !shortest || candidate.edges.length < shortest.edges.length ? candidate : shortest, undefined)
     if (!path) return `No open process path from ${loopLabels[role]} to ${loopLabels[loopNext[role]]} in this state.`
     for (const id of path.nodes.slice(1, -1)) {
       if (usedInterior.has(id)) return 'The three legs share a component. Select a single continuous loop.'
@@ -59,8 +88,8 @@ export function checkLoopRoute(nodes: HydraulicNode[], edges: HydraulicEdge[], s
     }
     const first = path.edges[0]
     const last = path.edges[path.edges.length - 1]
-    const departure = first.from === from ? first.fromPort : first.toPort
-    const arrival = last.to === to ? last.toPort : last.fromPort
+    const departure = portAt(first, from)
+    const arrival = portAt(last, to)
     if (!arrival || !departure) {
       return 'Connect both process ports on each selected component.'
     }
@@ -70,6 +99,7 @@ export function checkLoopRoute(nodes: HydraulicNode[], edges: HydraulicEdge[], s
   if (selected.some(id => arrivals.get(id) === departures.get(id))) {
     return 'The inlet and outlet on each selected component must use different ports.'
   }
+  if (vesselId && !usedInterior.has(vesselId)) return 'The selected flow-through vessel is outside the loop.'
   return ''
 }
 

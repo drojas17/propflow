@@ -2,7 +2,7 @@ import {useMemo, useState} from 'react'
 import {sopState, type SopDocument} from './sopModel'
 import type {HydraulicEdge, HydraulicNode} from './pressureModel'
 import {
-  checkLoopRoute, isLoopComponent, loopLabels, loopNext, loopRoles, solveThermalLoop,
+  checkLoopRoute, isLoopComponent, isLoopVessel, loopLabels, loopNext, loopRoles, solveThermalLoop,
   type LoopInputs, type LoopSelection,
 } from './thermalLoop'
 
@@ -26,14 +26,15 @@ export default function ThermalLoopAnalysis({nodes, edges, document, index, hidd
   const [linked, setLinked] = useState(false)
   const [inputs, setInputs] = useState(example)
   const [selection, setSelection] = useState<LoopSelection>({pump: '', heater: '', bath: ''})
+  const [vesselId, setVesselId] = useState('')
   const options = nodes.filter(isLoopComponent)
   const routeError = useMemo(() => {
     if (hidden || !linked) return ''
     const state = index === -2 ? nodes.map(node => node.kind === 'valve'
       ? {...node, state: node.ventsToAmbient ? 'closed' as const : 'open' as const}
       : node) : sopState(nodes, document, index)
-    return checkLoopRoute(state, edges, selection, inputs.fluid)
-  }, [hidden, linked, nodes, edges, document, index, selection, inputs.fluid])
+    return checkLoopRoute(state, edges, selection, inputs.fluid, vesselId)
+  }, [hidden, linked, nodes, edges, document, index, selection, inputs.fluid, vesselId])
   let result: ReturnType<typeof solveThermalLoop> | undefined
   let error = routeError
   if (!hidden && !error) {
@@ -62,8 +63,12 @@ export default function ThermalLoopAnalysis({nodes, edges, document, index, hidd
           {options.map(node => <option key={node.id} value={node.id}>{node.tag || node.kind}</option>)}
         </select>
       </label>)}
+      {linked && <label>Flow-through vessel<select value={vesselId} onChange={event => setVesselId(event.target.value)}>
+        <option value="">None</option>
+        {nodes.filter(isLoopVessel).map(node => <option key={node.id} value={node.id}>{node.tag || 'Receiver'}</option>)}
+      </select></label>}
     </div>
-    {linked && <p className="pressure-note">Checking connections and valve positions in {stateName}.</p>}
+    {linked && <p className="pressure-note">Checking connections and valve positions in {stateName}. The case assumes the circulator is running and uses the selected gas in the flow-through vessel.</p>}
     <section aria-label="Operating inputs">
       <h3>Operating inputs</h3>
       <div className="pressure-controls">
