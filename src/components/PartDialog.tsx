@@ -8,7 +8,7 @@ import { uid } from '../lib/uid';
 
 type PartDialogProps = {
   part: Part | null;
-  onSave: (part: Part) => void;
+  onSave: (part: Part) => void | Promise<void>;
   onClose: () => void;
   propertyOptions: string[];
   initialCategory?: string;
@@ -32,9 +32,12 @@ export default function PartDialog({ part, onSave, onClose, propertyOptions, ini
   );
   const [links, setLinks] = useState<{id:string;label:string;url:string}[]>(() => (part?.links ?? []).map(link => ({ ...link, id: uid() })));
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [id] = useState(() => part?.id ?? uid());
 
-  function handleSubmit(e: FormEvent) {
+  async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (saving) return;
     if (!name.trim() || !category.trim()) { setError(`Please enter ${!name.trim() && !category.trim() ? 'a name and category' : !name.trim() ? 'a name' : 'a category'} before saving.`); return; }
     const cost = unitCost.trim() === '' ? undefined : Number(unitCost);
     if (cost !== undefined && (!Number.isFinite(cost) || cost < 0)) { setError('Unit cost must be a non-negative number.'); return; }
@@ -46,33 +49,41 @@ export default function PartDialog({ part, onSave, onClose, propertyOptions, ini
       catch { setError('Each link needs a name and a valid http or https URL.'); return; }
     }
     const activeSpecs = specs.filter(r => r.key.trim() || r.value.trim());
-    onSave({
-      ...part,
-      id: part?.id ?? uid(),
-      name: name.trim(),
-      category: category.trim(),
-      manufacturer: part && source.trim() === partSource(part) ? part.manufacturer : source.trim() || undefined,
-      partNumber: partNumber.trim() || undefined,
-      description: description.trim() || undefined,
-      supplier: part && source.trim() === partSource(part) ? part.supplier : undefined,
-      unitCost: cost,
-      refillCost: refill,
-      links: activeLinks.length ? activeLinks.map(({label, url}) => ({label: label.trim(), url: url.trim()})) : undefined,
-      fittings: Object.keys(fittings).length ? fittings : undefined,
-      specs: activeSpecs.length ? Object.fromEntries(activeSpecs.map(r => [r.key.trim(), r.value.trim()])) : undefined,
-      createdAt: part?.createdAt ?? new Date().toISOString(),
-    });
+    setError('');
+    setSaving(true);
+    try {
+      await onSave({
+        ...part,
+        id,
+        name: name.trim(),
+        category: category.trim(),
+        manufacturer: part && source.trim() === partSource(part) ? part.manufacturer : source.trim() || undefined,
+        partNumber: partNumber.trim() || undefined,
+        description: description.trim() || undefined,
+        supplier: part && source.trim() === partSource(part) ? part.supplier : undefined,
+        unitCost: cost,
+        refillCost: refill,
+        links: activeLinks.length ? activeLinks.map(({label, url}) => ({label: label.trim(), url: url.trim()})) : undefined,
+        fittings: Object.keys(fittings).length ? fittings : undefined,
+        specs: activeSpecs.length ? Object.fromEntries(activeSpecs.map(r => [r.key.trim(), r.value.trim()])) : undefined,
+        createdAt: part?.createdAt ?? new Date().toISOString(),
+      });
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not save the part. Try again.');
+    } finally {
+      setSaving(false);
+    }
   }
 
   const inputStyle = { display: 'block', width: '100%', boxSizing: 'border-box' } as const;
 
   return (
-    <div onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    <div onClick={(e) => { if (!saving && e.target === e.currentTarget) onClose(); }}
       style={{ position: 'fixed', inset: 0, zIndex: 1000, display: 'grid', placeItems: 'center', padding: 16, background: 'rgba(0,0,0,0.75)' }}>
       <div className="parts-dialog" role="dialog" aria-modal="true" style={{ width: '100%', maxWidth: 640, maxHeight: '90vh', overflowY: 'auto', padding: 24, borderRadius: 12, border: '1px solid #374151', background: '#111827', color: '#e5e7eb' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <h2 style={{ margin: 0, flex: 1 }}>{part ? 'Edit part' : 'New part'}</h2>
-          <button className="parts-dialog-close" aria-label="Close" type="button" onClick={onClose}><X size={18} /></button>
+          <button className="parts-dialog-close" aria-label="Close" type="button" disabled={saving} onClick={onClose}><X size={18} /></button>
         </div>
         <form noValidate onSubmit={handleSubmit} style={{ display: 'grid', gap: 16, marginTop: 20 }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
@@ -126,8 +137,8 @@ export default function PartDialog({ part, onSave, onClose, propertyOptions, ini
           </fieldset>
           {error && <p role="alert" style={{ margin: 0, color: '#fca5a5' }}>{error}</p>}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-            <button className="button" type="button" onClick={onClose}>Cancel</button>
-            <button className="button" type="submit">Save part</button>
+            <button className="button" type="button" disabled={saving} onClick={onClose}>Cancel</button>
+            <button className="button" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save part'}</button>
           </div>
         </form>
       </div>

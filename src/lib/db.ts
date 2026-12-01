@@ -1,5 +1,6 @@
 import { requireSupabase, requireShareResolver } from './supabase';
 import { mergeCustomSymbols } from './customLibrary';
+import { applyInventoryChange, isInventoryPart, type InventoryChange } from './inventory';
 import type {Sequence, TestPlan, FailureAnalysis} from '../testModel';
 
 /**
@@ -24,6 +25,7 @@ export interface Part {
   links?: { label: string; url: string }[];
   fittings?: Partial<Record<'left' | 'right' | 'top' | 'bottom' | 'actuator' | 'pressureLeft' | 'pressureRight', { standard: string; size: string; end: 'male' | 'female' | 'other' }>>;
   createdAt: string;
+  archived?: boolean;
 }
 
 export interface ProjectDoc {
@@ -181,6 +183,76 @@ export async function saveTourReference(tourReference: { nodes: unknown[]; edges
     .from('global_library')
     .upsert({ id: 1, data: merged, updated_at: new Date().toISOString() }, { onConflict: 'id' });
   if (error) throw error;
+}
+
+// Row 1 belongs to the symbol library and Training Lab.
+const INVENTORY_LIBRARY_ID = 2;
+export interface InventorySnapshot {
+  parts: Part[];
+  updatedAt: string | null;
+}
+
+export async function loadSharedInventory(): Promise<InventorySnapshot | null> {
+  const { data, error } = await requireSupabase().from('global_library')
+    .select('data,updated_at').eq('id', INVENTORY_LIBRARY_ID)
+    .abortSignal(AbortSignal.timeout(15000)).maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  const parts = (data.data as {parts?: unknown} | null)?.parts;
+  if (!Array.isArray(parts)) throw new Error('Invalid shared inventory.');
+  return {parts: parts.filter(isInventoryPart), updatedAt: data.updated_at};
+}
+
+async function writeSharedInventory(change: InventoryChange): Promise<InventorySnapshot> {
+  const sb = requireSupabase();
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const previous = await loadSharedInventory();
+    const current = previous?.parts ?? [];
+    const parts = applyInventoryChange(current, change);
+    if (previous && parts === current) return previous;
+    const updatedAt = new Date(Math.max(Date.now(), (Date.parse(previous?.updatedAt ?? '') || 0) + 1)).toISOString();
+    const row = { id: INVENTORY_LIBRARY_ID, data: {parts}, updated_at: updatedAt };
+    if (!previous) {
+      const { error } = await sb.from('global_library').insert(row).abortSignal(AbortSignal.timeout(15000));
+      if (error?.code === '23505') continue;
+      if (error) throw error;
+    } else {
+      let update = sb.from('global_library').update(row).eq('id', INVENTORY_LIBRARY_ID);
+      update = previous.updatedAt == null ? update.is('updated_at', null) : update.eq('updated_at', previous.updatedAt);
+      const { data, error } = await update.select('id').abortSignal(AbortSignal.timeout(15000));
+      if (error) throw error;
+      if (!data?.length) continue;
+    }
+    return {parts, updatedAt};
+  }
+  throw new Error('The shared inventory changed while saving. Try again.');
+}
+
+let inventoryBootstrap: Promise<InventorySnapshot> | undefined;
+export async function ensureSharedInventory(): Promise<InventorySnapshot> {
+  const existing = await loadSharedInventory();
+  if (existing) return existing;
+  inventoryBootstrap ??= (async () => {
+    const parts:Part[] = [], pageSize = 100;
+    for (let from = 0; ; from += pageSize) {
+      const { data, error } = await requireSupabase().from('project_documents')
+        .select('parts:doc->parts').order('project_id').range(from, from + pageSize - 1)
+        .abortSignal(AbortSignal.timeout(15000));
+      if (error) throw error;
+      for (const row of data) {
+        if (!Array.isArray(row.parts)) continue;
+        for (const part of row.parts) if (isInventoryPart(part)) parts.push(part);
+      }
+      if (data.length < pageSize) break;
+    }
+    return writeSharedInventory({type:'include',parts});
+  })().finally(() => { inventoryBootstrap = undefined; });
+  return inventoryBootstrap;
+}
+
+export async function saveSharedInventory(change: InventoryChange): Promise<InventorySnapshot> {
+  await ensureSharedInventory();
+  return writeSharedInventory(change);
 }
 
 // ---------------------------------------------------------------- share links

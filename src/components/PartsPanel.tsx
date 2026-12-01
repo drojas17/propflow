@@ -6,6 +6,8 @@ import { partSource } from '../lib/partSource';
 
 type PartsPanelProps = {
   parts: Part[];
+  shared?: boolean;
+  status?: string;
   onAdd: () => void;
   onEdit: (part: Part) => void;
   onDelete: (id: string) => void;
@@ -20,6 +22,8 @@ const currency = new Intl.NumberFormat('en-US', {
 
 export default function PartsPanel({
   parts,
+  shared,
+  status,
   onAdd,
   onEdit,
   onDelete,
@@ -52,11 +56,12 @@ export default function PartsPanel({
     <div className="parts-panel" style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: 16, color: '#e5e7eb', background: '#111827', minWidth: 280, height: '100%', overflowY: 'auto' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <Box size={20} aria-hidden="true" />
-        <h2 style={{ margin: 0, flex: 1, fontSize: 18 }}>Parts</h2>
+        <h2 style={{ margin: 0, flex: 1, fontSize: 18 }}>{shared ? 'Shared parts inventory' : 'Parts inventory'}</h2>
         <button className="button" type="button" onClick={onAdd}>
           <Plus size={16} aria-hidden="true" /> Add
         </button>
       </div>
+      {status && <p role="status">{status}</p>}
       <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <Search size={16} aria-hidden="true" />
         <input className="input" aria-label="Search parts" placeholder="Search parts..." value={search} onChange={(e) => setSearch(e.target.value)} style={{ flex: 1, minWidth: 0 }} />
@@ -77,13 +82,13 @@ export default function PartsPanel({
             <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
               <button className="button" type="button" onClick={() => setExpanded(expanded === part.id ? null : part.id)}>{expanded === part.id ? 'Hide details' : 'Details'}</button>
               <button className="button" type="button" onClick={() => onEdit(part)} aria-label={'Edit ' + part.name}><Edit3 size={14} /> Edit</button>
-              <button className="button" type="button" onClick={() => onDelete(part.id)} aria-label={'Delete ' + part.name}><Trash2 size={14} /> Delete</button>
+              <button className="button" type="button" onClick={() => onDelete(part.id)} aria-label={(shared ? 'Archive ' : 'Delete ') + part.name}><Trash2 size={14} /> {shared ? 'Archive' : 'Delete'}</button>
               {onSelect && <button className="button" type="button" onClick={() => onSelect(part)}>Select</button>}
             </div>
             {expanded === part.id && <PartDetails part={part} />}
           </div>
         ))}
-        {filteredParts.length === 0 && (
+        {!status && filteredParts.length === 0 && (
           <div style={{ padding: 24, textAlign: 'center', color: '#94a3b8' }}>
             <p>{parts.length === 0 ? 'No parts yet.' : 'No matching parts.'}</p>
             {parts.length === 0 && <button className="button full" type="button" onClick={onAdd}><Plus size={16} /> Add your first part</button>}

@@ -9,6 +9,7 @@ const {emptySop}=await import('../src/sopModel.ts')
 const {appliesTo,wouldCycle,evaluateFailure,validateExtensions}=await import('../src/testModel.ts')
 const {captureDiagram,selectedDiagram}=await import('../src/projectPlanning.ts')
 const {parseProjectFile,prepareProjectAppend,validateDiagramData}=await import('../src/projectImport.ts')
+const {applyInventoryChange,projectInventoryParts}=await import('../src/lib/inventory.ts')
 const {createCollabDoc,projectToDoc,docToProject,readDocState,pushStateToDoc,mergeRemoteProject}=await import('../src/lib/collab.ts')
 const sop={...emptySop(),title:'Pressurize',initial:{valve:'closed'},steps:[{id:'step',title:'Open supply',role:'SO',actions:[{id:'action',type:'open',target:'valve',name:'supply',value:0,text:''}]}]}
 const sequence={id:'seq',name:'Pressurization',document:sop}
@@ -73,6 +74,26 @@ assert.equal(appended.plans[0].sequences[0].document.steps[0].actions[0].target,
 assert.equal(appended.failureAnalysis.events[0].componentIds[0],appended.plans[0].nodes[0].id)
 assert.equal(appended.failureAnalysis.trees[0].scopes.length,2)
 assert.equal(appended.plans[0].nodes[0].id,appended.plans[1].nodes[0].id)
+const firstPart={id:'existing-part',name:'Valve',category:'Valves',createdAt:'2026-01-01'}
+const linePart={...firstPart,id:'line-part',name:'Tube',category:'Tubing'}
+const unrelated={...firstPart,id:'unrelated-part',name:'Unrelated'}
+const linked=structuredClone(doc)
+linked.nodes[0].part=firstPart.id
+linked.testPlans[0].edges[0].assembly=[{id:'tube',type:'tube',label:'Tube',part:linePart.id}]
+linked.parts=[firstPart]
+const catalog=applyInventoryChange([firstPart],{type:'include',parts:[firstPart,linePart,unrelated]})
+const updated=applyInventoryChange(catalog,{type:'save',part:{...firstPart,name:'Updated valve'}})
+const archived=applyInventoryChange(updated,{type:'archive',id:linePart.id})
+assert.equal(applyInventoryChange(archived,{type:'include',parts:[firstPart,linePart]}),archived)
+const portableParts=projectInventoryParts(linked,archived)
+assert.deepEqual(portableParts.map(p=>p.id),[firstPart.id,linePart.id])
+assert.equal(portableParts[0].name,'Updated valve')
+assert.equal(portableParts[1].archived,true)
+const sharedImport=prepareProjectAppend({...linked,parts:portableParts},new Set(catalog.map(p=>p.id)))
+assert.equal(sharedImport.parts.length,0)
+assert.equal(sharedImport.plans[0].nodes[0].part,firstPart.id)
+assert.equal(sharedImport.plans[1].edges[0].assembly[0].part,linePart.id)
+assert.notEqual(prepareProjectAppend({...linked,parts:portableParts}).plans[0].nodes[0].part,firstPart.id)
 await assert.rejects(()=>parseProjectFile(new File([JSON.stringify({...doc,testPlans:[{...plan,nodes:[{id:'bad',kind:'valve',tag:'BAD',x:null,y:5}]}]})],'bad.json')),/component/)
 await assert.rejects(()=>parseProjectFile(new File([JSON.stringify({...doc,sop:{...sop,steps:[{...sop.steps[0],actions:[{type:'open'}]}]}})],'bad.json')),/SOP action/)
 assert.throws(()=>validateExtensions({...doc,failureAnalysis:{events:[event('cycle','or',['cycle'])],trees:[]}},v=>validateDiagramData(v,[])),/cycle/)

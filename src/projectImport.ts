@@ -5,8 +5,9 @@ import {uid} from './lib/uid'
 import {sequencesFor,type TestPlan,type Sequence} from './testModel'
 
 /** Append imported configurations with new identities; never replace the current diagram/library. */
-export function prepareProjectAppend(doc:ProjectDoc){
- const nodeIds=new Map<string,string>(),partIds=new Map((doc.parts??[]).map(p=>[p.id,uid()])),customIds=new Map((doc.customSymbols??[]).map(s=>[(s as {id:string}).id,uid()]));
+export function prepareProjectAppend(doc:ProjectDoc, knownPartIds:ReadonlySet<string>=new Set()){
+ const importedParts=(doc.parts??[]).filter(part=>!knownPartIds.has(part.id));
+ const nodeIds=new Map<string,string>(),partIds=new Map(importedParts.map(p=>[p.id,uid()])),customIds=new Map((doc.customSymbols??[]).map(s=>[(s as {id:string}).id,uid()]));
  const original=[{...doc,id:'baseline',name:doc.projectName??'Imported diagram',type:'other'},...(doc.testPlans??[])];
  for(const t of original)for(const n of t.nodes as {id:string}[])if(!nodeIds.has(n.id))nodeIds.set(n.id,uid());
  const testIds=new Map(original.map(t=>[t.id,uid()])),sequenceIds=new Map<string,string>(),stepIds=new Map<string,string>();
@@ -22,7 +23,7 @@ export function prepareProjectAppend(doc:ProjectDoc){
   return {...t,id:testIds.get(t.id)!,nodes:(t.nodes as Record<string,unknown>[]).map(n=>({...n,id:nodeIds.get(n.id as string),...(n.customId?{customId:customIds.get(n.customId as string)??n.customId}:{}),...(n.part?{part:partIds.get(n.part as string)??n.part}:{}),...(n.connectedSolenoidId?{connectedSolenoidId:nodeIds.get(n.connectedSolenoidId as string)??n.connectedSolenoidId}:{}),...(n.pressureTap?{pressureTap:{...(n.pressureTap as object),regulatorId:nodeIds.get((n.pressureTap as {regulatorId:string}).regulatorId)??(n.pressureTap as {regulatorId:string}).regulatorId}}:{}),...(n.slide?{slide:{a:nodeIds.get((n.slide as {a:string}).a),b:nodeIds.get((n.slide as {b:string}).b)}}:{})})),edges:(t.edges as Record<string,unknown>[]).map(e=>({...e,id:uid(),...(Array.isArray(e.assembly)?{assembly:(e.assembly as Record<string,unknown>[]).map(a=>({...a,id:uid(),...(a.part?{part:partIds.get(a.part as string)??a.part}:{})}))}:{}),...(e.from?{from:nodeIds.get(e.from as string)}:{}),...(e.to?{to:nodeIds.get(e.to as string)}:{})})),shapes:(t.shapes as Record<string,unknown>[]).map(s=>({...s,id:uid()})),sop:sequences[0].document,sequences} as TestPlan;
  });
  const eventIds=new Map((doc.failureAnalysis?.events??[]).map(e=>[e.id,uid()]));
- return {plans,parts:(doc.parts??[]).map(p=>({...p,id:partIds.get(p.id)!})),customSymbols:(doc.customSymbols??[]).map(s=>({...s as object,id:customIds.get((s as {id:string}).id)!})),failureAnalysis:{events:(doc.failureAnalysis?.events??[]).map(e=>({...e,id:eventIds.get(e.id)!,children:e.children.map(id=>eventIds.get(id)!),componentIds:e.componentIds.map(id=>nodeIds.get(id)??id)})),trees:(doc.failureAnalysis?.trees??[]).map(t=>({...t,id:uid(),rootId:eventIds.get(t.rootId)!,scopes:t.scopes.length?t.scopes.map(s=>({testId:testIds.get(s.testId)??s.testId,...(s.sequenceId?{sequenceId:sequenceIds.get(`${s.testId}:${s.sequenceId}`)??s.sequenceId}:{}),...(s.stepId?{stepId:stepIds.get(`${s.testId}:${s.sequenceId}:${s.stepId}`)??s.stepId}:{})})):plans.map(p=>({testId:p.id}))}))}}
+ return {plans,parts:importedParts.map(p=>({...p,id:partIds.get(p.id)!})),customSymbols:(doc.customSymbols??[]).map(s=>({...s as object,id:customIds.get((s as {id:string}).id)!})),failureAnalysis:{events:(doc.failureAnalysis?.events??[]).map(e=>({...e,id:eventIds.get(e.id)!,children:e.children.map(id=>eventIds.get(id)!),componentIds:e.componentIds.map(id=>nodeIds.get(id)??id)})),trees:(doc.failureAnalysis?.trees??[]).map(t=>({...t,id:uid(),rootId:eventIds.get(t.rootId)!,scopes:t.scopes.length?t.scopes.map(s=>({testId:testIds.get(s.testId)??s.testId,...(s.sequenceId?{sequenceId:sequenceIds.get(`${s.testId}:${s.sequenceId}`)??s.sequenceId}:{}),...(s.stepId?{stepId:stepIds.get(`${s.testId}:${s.sequenceId}:${s.stepId}`)??s.stepId}:{})})):plans.map(p=>({testId:p.id}))}))}}
 }
 
 export function validateDiagramData(p:Record<string,unknown>,warnings:string[]):DiagramSnapshot{
