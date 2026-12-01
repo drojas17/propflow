@@ -1,6 +1,7 @@
 import {useMemo,useState} from 'react'
 import {sopState,type SopDocument,type PressureLabelUnit} from './sopModel'
 import {findPaths,solvePath,ventTime,tubeSizes,roughnessMm,type Material,type HydraulicNode,type HydraulicEdge,type CaseInputs,type LineSpec} from './pressureModel'
+import ThermalLoopAnalysis from './ThermalLoopAnalysis'
 import './pressure-ladder.css'
 
 const numeric=(s:string)=>s.trim()===''?NaN:Number(s)
@@ -12,7 +13,21 @@ export function LineHydraulics({value={},onChange}:{value?:LineSpec;onChange:(v:
  return <div className="panel"><h3>Physical line</h3><p>Independent of canvas length. Pressure ladder uses these when “Diagram lines” is selected.</p>{field('lengthM','Length (m)')}{field('idIn','Inside diameter (in)')}<label>Material<select value={value.material??''} onChange={e=>onChange({...value,material:e.target.value as Material||undefined})}><option value="">Use ladder assumption</option><option value="stainless">Stainless steel</option><option value="copper">Copper</option></select></label>{field('roughnessMm','Absolute roughness (mm)')}</div>
 }
 
-export default function PressureAnalysis({nodes,edges,document,index,pressureLabel}:{pressureLabel:PressureLabelUnit;nodes:HydraulicNode[];edges:HydraulicEdge[];document:SopDocument;index:number}){
+type AnalysisProps = {pressureLabel:PressureLabelUnit;nodes:HydraulicNode[];edges:HydraulicEdge[];document:SopDocument;index:number}
+
+export default function PressureAnalysis(props: AnalysisProps) {
+ const [loop, setLoop] = useState(false)
+ return <div className="pressure-analysis-modes">
+  <div className="pressure-analysis-switch" role="group" aria-label="Analysis mode">
+   <button type="button" aria-pressed={!loop} onClick={()=>setLoop(false)}>Supply route</button>
+   <button type="button" aria-pressed={loop} onClick={()=>setLoop(true)}>Thermal loop</button>
+  </div>
+  <SupplyPressureAnalysis {...props} hidden={loop}/>
+  <ThermalLoopAnalysis {...props} hidden={!loop}/>
+ </div>
+}
+
+function SupplyPressureAnalysis({nodes,edges,document,index,pressureLabel,hidden}:AnalysisProps&{hidden:boolean}){
  const sources=nodes.filter(n=>n.kind==='tank'&&(n.tankRole==='source'||n.boundary==='supply'))
  const [sourceId,setSourceId]=useState(''),[destinationId,setDestinationId]=useState(''),[pathIndex,setPathIndex]=useState(0)
  const source=sources.find(n=>n.id===sourceId)??sources.find(n=>n.fluid==='GN2'&&(n.pressure??0)>0)??sources.find(n=>n.fluid==='GN2')??sources[0]
@@ -54,7 +69,7 @@ export default function PressureAnalysis({nodes,edges,document,index,pressureLab
  let ventResult:ReturnType<typeof ventTime>|undefined,ventError=''
  try{ventResult=ventTime(volume,start,target,temp,ventId,cd)}catch(e){ventError=(e as Error).message}
  const max=Math.max(1,...(result?.rows.map(r=>r.pressure??0)??[]))
- return <div className="pressure-analysis">
+ return <div className="pressure-analysis" hidden={hidden}>
   <header><small>PRESSURE LADDER · EXPLORATORY CASE</small><h2>{hotfire?'Nominal hotfire':index<0?'Initial state':document.steps[index]?.title||'SOP state'}</h2><p>{hotfire?'Feed valves open, ambient vent valves closed, regulators at nominal settings.':'Cumulative SOP commands applied, including valve isolation and regulator settings.'} The pressure label changes the display. Calculations use psig. Case controls and failure overrides are local; they do not operate or edit diagram hardware.</p></header>
   <div className="pressure-controls">
    <label>Source tank<select value={source?.id??''} onChange={e=>{setSourceId(e.target.value);setDestinationId('');setPathIndex(0);setLiquidConfirmed(false)}}><option value="" disabled>Select a source</option>{sources.map(n=><option key={n.id} value={n.id}>{n.tag} · {n.fluid??'unknown fluid'}</option>)}</select></label>
