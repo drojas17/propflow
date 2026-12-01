@@ -6,8 +6,9 @@ import vm from 'node:vm'
 const app=readFileSync('src/App.tsx','utf8'),model=readFileSync('src/sopModel.ts','utf8')
 const extract=(source,name)=>{const start=source.search(new RegExp(`function ${name}(?:<[^>]+>)?\\(`)),end=source.indexOf('\n}',start)+2;return source.slice(start,end)}
 const context=vm.createContext({rotatePoint:(p,c,a)=>{const r=a*Math.PI/180,x=p.x-c.x,y=p.y-c.y;return{x:c.x+x*Math.cos(r)-y*Math.sin(r),y:c.y+x*Math.sin(r)+y*Math.cos(r)}},ventsToAmbient:n=>n.boundary==='ambient'||n.ventsToAmbient&&(n.kind!=='valve'||n.state==='open')})
+const behavior=readFileSync('src/symbolBehavior.ts','utf8')
 const inferred=app.slice(app.indexOf('function inferredPort('),app.indexOf('\n',app.indexOf('function inferredPort(')))
-vm.runInContext(stripTypeScriptTypes([inferred,...['trace','displacedReceiverTanks','sopFluidPreview'].map(n=>extract(app,n)),extract(model,'initialValve').split('\n')[0],extract(model,'sopState')].join('\n')),context)
+vm.runInContext(stripTypeScriptTypes([inferred,extract(behavior,'reliefOpens'),...['trace','displacedReceiverTanks','sopFluidPreview'].map(n=>extract(app,n)),extract(model,'initialValve').split('\n')[0],extract(model,'sopState')].join('\n')),context)
 const n=(id,kind,extra={})=>({id,tag:id,kind,x:0,y:0,...extra})
 const nodes=[n('nitrogen','tank',{fluid:'GN2',pressure:1000,tankRole:'source'}),n('reg','regulator',{pressure:250}),n('tank','tank',{fluid:'IPA',fluidLocked:true,tankRole:'receiver'}),n('throttle','valve',{state:'open'}),n('vent','ambient',{boundary:'ambient'})]
 const edges=[['nitrogen','reg'],['reg','tank'],['tank','throttle'],['throttle','vent']].map(([from,to],i)=>({id:`e${i}`,from,to,fromPort:'right',toPort:'left'}))
@@ -33,6 +34,17 @@ assert.equal(context.trace(supply,edges,true,new Map()).nodeFluids.get('tank'),'
 const reversed=nodes.map(n=>n.id==='throttle'?{...n,kind:'control',symbolType:'check-valve'}:n)
 const wrongWay=edges.map(e=>e.from==='throttle'?{...e,fromPort:'left'}:e.to==='throttle'?{...e,toPort:'right'}:e)
 assert.equal(context.displacedReceiverTanks(reversed,wrongWay,context.trace(reversed,wrongWay,true,new Map())).size,0,'reverse check valve blocks discharge')
+const relief=n('rv','control',{symbolType:'relief-valve',crackingPressure:250})
+const reliefNodes=[nodes[0],nodes[1],relief,nodes[4]]
+const reliefEdges=[edges[0],{...edges[1],to:'rv'},{...edges[2],from:'rv',to:'vent'}]
+const reliefFlow=(pressure,setting=250)=>context.trace([reliefNodes[0],{...reliefNodes[1],pressure},{...relief,crackingPressure:setting},reliefNodes[3]],reliefEdges,true)
+assert.equal(reliefFlow(249).reliefInlets.get('rv'),249)
+assert(!reliefFlow(249).activeEdges.has('e2'),'relief outlet stays closed below cracking')
+assert(reliefFlow(250).activeEdges.has('e2'),'relief outlet opens at cracking')
+assert(!reliefFlow(300,0).activeEdges.has('e2'),'an invalid setpoint cannot open a relief valve')
+assert(reliefFlow(300).activeEdges.has('e2'),'relief outlet remains open above cracking')
+const reverse=reliefEdges.map(e=>e.to==='rv'?{...e,toPort:'right'}:e.from==='rv'?{...e,fromPort:'left'}:e)
+assert(!context.trace(reliefNodes,reverse,true).activeEdges.has('e2'),'relief does not open from the outlet side')
 if(process.argv[2]){
  const project=JSON.parse(readFileSync(process.argv[2],'utf8'))
  const p=context.sopFluidPreview(project.nodes,project.edges,project.sop,12,context.sopState(project.nodes,project.sop,12))

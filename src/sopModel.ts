@@ -1,5 +1,5 @@
 export {stateLabel} from './symbolBehavior'
-export type SopNode={id:string;tag:string;kind:string;measurement?:string;unit?:string;symbolType?:string;state?:'open'|'closed';pressure?:number;fluid?:string;fluidLocked?:boolean;tankRole?:string;boundary?:string;ventsToAmbient?:boolean;x:number;y:number;rotation?:number;connectedSolenoidId?:string;transientSource?:boolean}
+export type SopNode={id:string;tag:string;kind:string;measurement?:string;unit?:string;symbolType?:string;state?:'open'|'closed';pressure?:number;crackingPressure?:number;fluid?:string;fluidLocked?:boolean;tankRole?:string;boundary?:string;ventsToAmbient?:boolean;x:number;y:number;rotation?:number;connectedSolenoidId?:string;transientSource?:boolean}
 export type SopAction={id:string;type:'open'|'close'|'on'|'off'|'regulator'|'wait'|'verify'|'instruction';target:string;name:string;value:number;text:string}
 export type SopStep={id:string;title:string;role:string;actions:SopAction[];sectionId?:string}
 export type SopDocument={title:string;initial:Record<string,'open'|'closed'>;regulators:Record<string,number>;safing?:Record<string,'open'|'closed'>;steps:SopStep[];sections?:{id:string;title:string}[];sidebarWidth?:number}

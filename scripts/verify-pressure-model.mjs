@@ -55,6 +55,16 @@ const de=[{...edges[0],toPort:'left'},{...edges[1],fromPort:'right'}]
 assert.equal(m.findPaths(directional,de,'s','d').paths.length,1)
 assert.equal(m.findPaths(directional,de,'d','s').paths.length,0)
 assert.equal(m.findPaths(nodes,[{...edges[0],toPort:'actuator'},edges[1]],'s','d').paths.length,0)
+const reliefNodes=[nodes[0],node('v','control',{symbolType:'relief-valve',crackingPressure:699.25,ventsToAmbient:true})]
+const reliefPath=m.findPaths(reliefNodes,de,'s','v').paths[0]
+assert(reliefPath)
+assert.equal(m.findPaths(reliefNodes,[{...de[0],toPort:'right'}],'s','v').paths.length,0)
+for(const [sourcePsig,opens] of [[699,false],[699.25,true],[700,true]]){
+ const relief=m.solvePath(reliefPath,reliefNodes,{...inputs,sourcePsig,flow:0})
+ assert.equal(relief.valid,opens)
+ assert.match(relief.rows.at(-1).model,opens?/Venting/:/Closed/)
+}
+assert(!m.solvePath(reliefPath,reliefNodes.map(n=>({...n,crackingPressure:undefined})),{...inputs,flow:0}).valid)
 const doc={title:'test',initial:{v:'closed'},regulators:{},steps:[{id:'1',title:'Open',role:'operator',actions:[{id:'a',type:'open',target:'v',name:'',value:0,text:''}]}]}
 assert.equal(sop.sopState(nodes,doc,-1)[1].state,'closed');assert.equal(sop.sopState(nodes,doc,0)[1].state,'open')
 const v=m.ventTime(10,700,1,300,2,.7);assert(v.seconds>0&&v.initiallyChoked)

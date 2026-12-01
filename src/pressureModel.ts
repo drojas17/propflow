@@ -26,7 +26,7 @@ export function findPaths(nodes:HydraulicNode[],edges:HydraulicEdge[],source:str
   if(ids.length&&n.kind==='tank'&&id!==destination)return // No implicit gas/liquid tank transfer.
   if(ids.length&&n.fluidLocked&&n.fluid&&n.fluid!==byId.get(source)?.fluid)return
   if(n.kind==='electrical')return
-  const directional=n.symbolType==='check-valve',regulator=n.kind==='regulator'
+  const directional=n.symbolType==='check-valve'||n.symbolType==='relief-valve',regulator=n.kind==='regulator'
   if(directional&&ids.length&&input!=='left')return
   // Existing regulators have source-derived process direction, including drawings wired right-to-left.
   // Their top/bottom ports are excluded so a dome/control supply cannot become a process route.
@@ -82,6 +82,16 @@ export function solvePath(path:HydraulicPath,nodes:HydraulicNode[],c:CaseInputs)
   if(blocked||!valid){push(n.id,n.tag||n.kind,blocked?'Isolated · trapped pressure unknown':'Unavailable',null);continue}
   if(n.kind==='valve'&&n.state!=='open'){push(n.id,n.tag,'Closed · upstream pressure');blocked=true;warnings.push(`${n.tag} is closed; pressure beyond it may be trapped, not zero.`);continue}
   if(i<path.nodes.length-1&&(n.boundary==='ambient'||n.ventsToAmbient)){blocked=true;warnings.push(`${n.tag} vents before the destination.`);push(n.id,n.tag,'Open vent · no steady demand solution',null);continue}
+  if(n.symbolType==='relief-valve'){
+   const setting=n.crackingPressure
+   const open=setting!==undefined&&Number.isFinite(setting)&&setting>0&&p>=setting*PSI+ATM
+   const status=open?(n.ventsToAmbient?'Venting':'Open'):'Closed'
+   const label=setting===undefined?'Cracking pressure unset':`${status} · cracks at ${setting} psig`
+   push(n.id,`${n.tag} inlet`,label)
+   if(!open){blocked=true;warnings.push(`${n.tag}: ${label.toLowerCase()}.`);continue}
+   if(i<path.nodes.length-1&&c.flow>0){blocked=true;warnings.push(`${n.tag}: relief discharge capacity is unavailable for the requested flow.`)}
+   continue
+  }
   if(n.kind==='regulator'){
    push(`${n.id}:in`,`${n.tag} inlet`,'Regulator inlet')
    const setting=n.pressure

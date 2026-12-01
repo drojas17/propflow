@@ -3,7 +3,7 @@ import {registerHooks, stripTypeScriptTypes} from 'node:module'
 import {existsSync, readFileSync} from 'node:fs'
 import vm from 'node:vm'
 registerHooks({resolve(s,c,next){if(s.startsWith('.')&&!/\.[a-z]+$/i.test(s)){const u=new URL(s+'.ts',c.parentURL);if(existsSync(u))return next(u.href,c)}return next(s,c)},load(u,c,next){if(u.endsWith('.ts'))return{format:'module',source:stripTypeScriptTypes(readFileSync(new URL(u),'utf8')),shortCircuit:true};return next(u,c)}})
-const {applyCustomBehavior,stateLabel,shapeVisible,appearanceColor,ventsToAmbient,isPressureInstrument,validateSymbolMetadata}=await import('../src/symbolBehavior.ts')
+const {applyCustomBehavior,stateLabel,shapeVisible,appearanceColor,reliefOpens,ventsToAmbient,isPressureInstrument,validateSymbolMetadata}=await import('../src/symbolBehavior.ts')
 const {sopState,sopSentence,sopProblems,emptySop}=await import('../src/sopModel.ts')
 const {parseProjectFile,prepareProjectAppend}=await import('../src/projectImport.ts')
 const base={id:'heater',customId:'heater-symbol',kind:'custom',tag:'HTR-1',x:200,y:140}
@@ -36,6 +36,10 @@ assert.equal(appearanceColor(heaterSymbol.appearance,true,'#ffffff'),'#ff8800')
 const payload={format:'propflow-project',version:2,projectName:'Behavior test',nodes:[heater],edges:[],shapes:[],canvasSize:{w:850,h:580},sop:doc,customSymbols:[heaterSymbol]}
 const file=value=>({size:100,name:'test.json',text:async()=>JSON.stringify(value)})
 const parsed=await parseProjectFile(file(payload)),appended=prepareProjectAppend(parsed.doc)
+const relief={...base,id:'rv',kind:'control',symbolType:'relief-valve',crackingPressure:125.5}
+const reliefProject=await parseProjectFile(file({...payload,nodes:[heater,relief]}))
+assert.equal(prepareProjectAppend(reliefProject.doc).plans[0].nodes[1].crackingPressure,125.5)
+for(const invalid of [0,-1,'125',null])await assert.rejects(parseProjectFile(file({...payload,nodes:[heater,{...relief,crackingPressure:invalid}]})),/Invalid relief valve cracking pressure/)
 assert.deepEqual(parsed.doc.customSymbols,[heaterSymbol])
 assert.equal(appended.plans[0].nodes[0].customId,appended.customSymbols[0].id)
 assert.equal(appended.plans[0].sop.steps[0].actions[0].target,appended.plans[0].nodes[0].id)
@@ -44,7 +48,7 @@ for(const patch of [{behavior:{kind:'bogus'}},{appearance:{activeColor:'url(bad)
 // Exercise the actual fluid traversal: switching a heater off must not shut its fluid path.
 const source=readFileSync('src/App.tsx','utf8')
 const functions=['inferredPort','trace','ventingReceiverTanks'].map(name=>{const start=source.indexOf(`function ${name}(`),end=name==='inferredPort'?source.indexOf('\n',start):source.indexOf('\n}',start)+2;return source.slice(start,end)}).join('\n')
-const context=vm.createContext({ventsToAmbient,rotatePoint:p=>p});vm.runInContext(stripTypeScriptTypes(functions),context)
+const context=vm.createContext({reliefOpens,ventsToAmbient,rotatePoint:p=>p});vm.runInContext(stripTypeScriptTypes(functions),context)
 const tank={id:'tank',kind:'tank',tag:'TK-1',x:0,y:140,pressure:100,fluid:'GN2',tankRole:'receiver',transientSource:true}
 const edges=[{id:'e1',from:'tank',to:'heater'},{id:'e2',from:'heater',to:'nozzle'}]
 for(const state of ['open','closed']){const nodes=[tank,{...heater,state},{...nozzle,x:400}];assert(context.trace(nodes,edges,true).activeNodes.has('nozzle'));assert(context.ventingReceiverTanks(nodes,edges).has('tank'))}

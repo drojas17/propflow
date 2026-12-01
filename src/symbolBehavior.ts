@@ -30,6 +30,10 @@ export function shapeVisible(mark: {visibleIn?: 'both' | 'active' | 'inactive'},
 export function appearanceColor(appearance: SymbolAppearance | undefined, active: boolean, fallback: string) {
   return (active ? appearance?.activeColor : appearance?.inactiveColor) || fallback;
 }
+export function reliefOpens(setpoint: number | undefined, inletPsig: number | undefined) {
+  return setpoint !== undefined && Number.isFinite(setpoint) && setpoint > 0 &&
+    inletPsig !== undefined && Number.isFinite(inletPsig) && inletPsig >= setpoint;
+}
 export function ventsToAmbient(node: {ventsToAmbient?: boolean; boundary?: string; kind: string; state?: string}) {
   return node.boundary === 'ambient' || !!node.ventsToAmbient && (node.kind !== 'valve' || node.state === 'open');
 }
