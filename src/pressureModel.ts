@@ -95,7 +95,7 @@ export function solvePath(path:HydraulicPath,nodes:HydraulicNode[],c:CaseInputs,
   if(n.kind==='regulator'){
    push(`${n.id}:in`,`${n.tag} inlet`,'Regulator inlet')
    const setting=n.pressure
-   if(setting===undefined||!Number.isFinite(setting)||setting<=0){blocked=true;warnings.push(`${n.tag}: enter a positive nominal regulator setpoint.`);push(n.id,`${n.tag} outlet`,'Unset / closed regulator',null);continue}
+   if(setting===undefined||!Number.isFinite(setting)||setting<=0){blocked=true;warnings.push(`${n.tag}: regulator is closed; set a positive pressure to engage it.`);push(n.id,`${n.tag} outlet`,'Unset / closed regulator',null);continue}
    const target=setting*PSI+ATM
    if(target>p){valid=false;warnings.push(`${n.tag}: nominal outlet exceeds available inlet pressure.`)}else{p=target;gasReference=p;gasFriction=0}
    push(n.id,`${n.tag} outlet`,'Ideal nominal setpoint · no droop',null)

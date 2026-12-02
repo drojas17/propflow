@@ -486,7 +486,7 @@ function ventingReceiverTanks(nodes:Node[],edges:Edge[]){
  for(const edge of edges){if(!edge.from||!edge.to||edge.fromPort==='actuator'||edge.toPort==='actuator')continue;adj.set(edge.from,[...(adj.get(edge.from)??[]),edge.to]);adj.set(edge.to,[...(adj.get(edge.to)??[]),edge.from])}
  // The playback timer assumes an always-open route to zero gauge pressure.
  const venting=new Set<string>();
- for(const tank of nodes.filter(n=>n.kind==='tank'&&n.tankRole!=='source'&&n.boundary!=='supply'&&(n.pressure??0)>0)){const queue=[tank.id],seen=new Set<string>();while(queue.length){const id=queue.shift()!;if(seen.has(id))continue;seen.add(id);const node=byId.get(id);if(!node||node.symbolType==='relief-valve')continue;if(id!==tank.id&&node.kind==='valve'&&node.state!=='open')continue;if(ventsToAmbient(node)){venting.add(tank.id);break}for(const other of adj.get(id)??[])queue.push(other)}}
+ for(const tank of nodes.filter(n=>n.kind==='tank'&&n.tankRole!=='source'&&n.boundary!=='supply'&&(n.pressure??0)>0)){const queue=[tank.id],seen=new Set<string>();while(queue.length){const id=queue.shift()!;if(seen.has(id))continue;seen.add(id);const node=byId.get(id);if(!node||node.symbolType==='relief-valve')continue;if(id!==tank.id&&(node.kind==='valve'&&node.state!=='open'||node.kind==='regulator'&&!(node.pressure!>0)))continue;if(ventsToAmbient(node)){venting.add(tank.id);break}for(const other of adj.get(id)??[])queue.push(other)}}
  return venting;
 }
 function roughSopPressures(nodes:Node[],edges:Edge[]){
