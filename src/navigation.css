@@ -1,0 +1,4 @@
+.ladder-workspace .sop-navigation button{background:transparent;border:1px solid transparent;border-radius:7px;color:var(--muted);padding:8px 11px;display:flex;gap:6px;align-items:center;font-weight:700;font-size:12px}
+.ladder-workspace .sop-navigation button.active{background:#112c3b;border-color:#3a667d;color:#ecf8fc}
+[data-theme="light"] .ladder-workspace .sop-navigation button{background:transparent;border-color:transparent;color:var(--muted)}
+[data-theme="light"] .ladder-workspace .sop-navigation button.active{background:#d0e3ef;border-color:var(--cyan);color:var(--cyan)}

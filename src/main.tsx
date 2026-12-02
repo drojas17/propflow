@@ -19,3 +19,4 @@ import './tour.css'
 import './tour.css'
 import './editor-light.css'
 ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>)
+import './navigation.css'
