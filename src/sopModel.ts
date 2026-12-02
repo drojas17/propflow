@@ -1,7 +1,7 @@
 export {stateLabel} from './symbolBehavior'
 export type PressureLabelUnit='psig'|'psia'
 export type SopNode={id:string;tag:string;kind:string;measurement?:string;unit?:string;symbolType?:string;state?:'open'|'closed';pressure?:number;pressureLabelUnit?:PressureLabelUnit;crackingPressure?:number;fluid?:string;fluidLocked?:boolean;tankRole?:string;boundary?:string;ventsToAmbient?:boolean;x:number;y:number;rotation?:number;connectedSolenoidId?:string;transientSource?:boolean}
-export type SopAction={id:string;type:'open'|'close'|'on'|'off'|'regulator'|'wait'|'verify'|'instruction';target:string;name:string;value:number;text:string}
+export type SopAction={id:string;type:'open'|'close'|'on'|'off'|'regulator'|'wait'|'verify'|'observe'|'instruction';target:string;name:string;value:number;text:string}
 export type SopStep={id:string;title:string;role:string;actions:SopAction[];sectionId?:string}
 export type SopDocument={title:string;initial:Record<string,'open'|'closed'>;regulators:Record<string,number>;safing?:Record<string,'open'|'closed'>;steps:SopStep[];sections?:{id:string;title:string}[];sidebarWidth?:number}
 export function moveSopStep(doc:SopDocument,id:string,sectionId:string,beforeId?:string){
@@ -56,9 +56,9 @@ export function sopMeasurementUnit(node?:SopNode, fallback:PressureLabelUnit='ps
  return pressureLabelFor(node,fallback);
 }
 export function sopSentence(action:SopAction,nodes:SopNode[],pressureLabel:PressureLabelUnit='psig'){
- const node=nodes.find(n=>n.id===action.target),tag=node?.tag??'[missing component]',name=action.name.trim()|| (action.type==='regulator'?'line':action.type==='verify'?'instrument':action.type==='on'||action.type==='off'?'device':'valve');
+ const node=nodes.find(n=>n.id===action.target),tag=node?.tag??'[missing component]',name=action.name.trim()|| (action.type==='regulator'?'line':(action.type==='verify'||action.type==='observe')?'instrument':action.type==='on'||action.type==='off'?'device':'valve');
  if(node?.symbolType==='pneumatic-ball'&&(action.type==='open'||action.type==='close')){const solenoid=nodes.find(n=>n.id===node.connectedSolenoidId);return `${action.type==='open'?'Open':'Close'} ${name} (${tag}${solenoid?` [${solenoid.tag}]`:''}).`}
- switch(action.type){case 'on':case 'off':return `Turn ${action.type} the ${name} (${tag}).`;case 'open':case 'close':return `${action.type==='open'?'Open':'Close'} the ${name} (${tag}).`;case 'regulator':return `Set the ${name} regulator (${tag}) to ${action.value} ${pressureLabelFor(node,pressureLabel)}.`;case 'wait':return `Wait ${action.value} seconds.`;case 'verify':return `Verify that ${name} (${tag}) reads ${action.value} ${sopMeasurementUnit(node,pressureLabel)}.`;case 'instruction':return action.text.trim();}
+ switch(action.type){case 'on':case 'off':return `Turn ${action.type} the ${name} (${tag}).`;case 'open':case 'close':return `${action.type==='open'?'Open':'Close'} the ${name} (${tag}).`;case 'regulator':return `Set the ${name} regulator (${tag}) to ${action.value} ${pressureLabelFor(node,pressureLabel)}.`;case 'wait':return `Wait ${action.value} seconds.`;case 'observe':return `Observe the reading on ${name} (${tag}).`;case 'verify':return `Verify that ${name} (${tag}) reads ${action.value} ${sopMeasurementUnit(node,pressureLabel)}.`;case 'instruction':return action.text.trim();}
 }
 export function sopState<T extends SopNode>(nodes:T[],doc:SopDocument,index:number){
  const states=new Map(nodes.filter(n=>n.kind==='valve'||n.kind==='electrical').map(n=>[n.id,initialValve(n,doc)])),regulators={...doc.regulators};
@@ -73,7 +73,7 @@ export function sopProblems(doc:SopDocument,nodes:SopNode[]){return doc.steps.fl
   if(a.type==='instruction'){if(!a.text.trim())issues.push(prefix+'enter the instruction.');continue}
   if(['regulator','verify','wait'].includes(a.type)&&(!Number.isFinite(a.value)||a.type!=='verify'&&a.value<0))issues.push(prefix+'enter a valid numeric value (waits and regulator settings must be nonnegative).');
   if(a.type==='wait')continue;
-  const node=nodes.find(n=>n.id===a.target),allowed=a.type==='regulator'?['regulator']:a.type==='verify'?['sensor','tank']:a.type==='on'||a.type==='off'?['electrical']:['valve'];
+  const node=nodes.find(n=>n.id===a.target),allowed=a.type==='regulator'?['regulator']:(a.type==='verify'||a.type==='observe')?['sensor','tank']:a.type==='on'||a.type==='off'?['electrical']:['valve'];
   if(!node||!allowed.includes(node.kind))issues.push(prefix+'select a compatible existing component.');
  }
  return issues;

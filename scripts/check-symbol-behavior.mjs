@@ -40,6 +40,13 @@ assert.equal(appearanceColor(heaterSymbol.appearance,true,'#ffffff'),'#ff8800')
 const payload={format:'propflow-project',version:2,projectName:'Behavior test',nodes:[heater],edges:[],shapes:[],canvasSize:{w:850,h:580},sop:doc,customSymbols:[heaterSymbol]}
 const file=value=>({size:100,name:'test.json',text:async()=>JSON.stringify(value)})
 const parsed=await parseProjectFile(file(payload)),appended=prepareProjectAppend(parsed.doc)
+const observation={...emptySop(),steps:[{id:'observe-step',title:'Observe',role:'SO',actions:[action('observe','tc'),action('verify','gauge')]}]}
+assert.deepEqual(sopProblems(observation,[sensor,gauge]),[])
+assert.equal(sopSentence(observation.steps[0].actions[0],[sensor]),'Observe the reading on instrument (HTR-1).')
+const observed=await parseProjectFile(file({...payload,nodes:[sensor,gauge],sop:observation}))
+const observedCopy=prepareProjectAppend(observed.doc).plans[0]
+assert.equal(observedCopy.sop.steps[0].actions[0].type,'observe')
+assert.equal(observedCopy.sop.steps[0].actions[0].target,observedCopy.nodes[0].id)
 const relief={...base,id:'rv',kind:'control',symbolType:'relief-valve',crackingPressure:125.5,pressureLabelUnit:'psia'}
 const reliefProject=await parseProjectFile(file({...payload,nodes:[heater,relief]}))
 const appendedRelief=prepareProjectAppend(reliefProject.doc).plans[0].nodes[1]
