@@ -1,0 +1,6 @@
+.workspace .viewbar .workspace-select-trigger,.workspace-select-menu button{font:inherit;font-size:12px;font-weight:700;display:flex;align-items:center;gap:7px;white-space:nowrap}
+.workspace .viewbar .workspace-select-trigger{width:100%;justify-content:flex-start}
+.workspace-select-trigger span{flex:1;text-align:left}
+.workspace-select-menu{position:fixed;z-index:1000;min-width:170px;padding:4px;background:#0b1822;border:1px solid #294354;border-radius:7px;box-shadow:0 8px 24px #0008}
+.workspace-select-menu button{width:100%;border:0;border-radius:5px;padding:8px;color:#91a2ae;background:transparent;text-align:left;cursor:pointer}
+.workspace-select-menu button:hover,.workspace-select-menu button:focus-visible,.workspace-select-menu button.active{background:#173d54;color:#ecf8fc}
