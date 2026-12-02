@@ -190,3 +190,15 @@ body.panel-open .app-sidebar-resizer[data-side="right"]{display:none}
  .canvas{height:calc(100% - 40px);padding:4px}
  .sop-workspace .sop-diagram{height:65dvh}
 }
+
+/* SOP messages and component controls occupy their own space below the canvas. */
+.sop-middle,.sop-middle.sop-playing{grid-template-rows:48px 54px minmax(0,1fr) auto minmax(200px,36%)}
+.sop-middle.sop-playing{grid-template-rows:48px 54px minmax(0,1fr) auto}
+.sop-below-diagram{min-width:0;max-height:30vh;overflow:auto;background:var(--panel,#0b151f)}
+.sop-below-diagram .sop-component-controls,.sop-below-diagram .sop-step-flash{position:static;transform:none;max-width:none;width:auto;margin:8px 12px}
+.sop-below-diagram .sop-step-flash{pointer-events:auto}
+@media (max-width:900px), (max-width:1100px) and (max-height:600px) and (pointer:coarse){
+ .sop-workspace .sop-below-diagram{flex:none;max-height:30dvh}
+ .sop-workspace .sop-below-diagram .sop-step-flash{position:static;transform:none}
+}
+@media (max-width:900px), (max-width:1100px) and (max-height:600px) and (pointer:coarse){.sop-fullscreen-playing .sop-below-diagram .sop-step-flash{display:none}}
