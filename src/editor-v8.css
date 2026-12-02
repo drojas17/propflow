@@ -1,2 +1,4 @@
 .tank-fields>.wide{grid-column:1/-1}
 .symbol .selected-hitbox{pointer-events:all}
+
+@media (min-width:901px){body.panel-open .app>main{grid-template-columns:var(--panel-left,250px) minmax(450px,1fr)}}
