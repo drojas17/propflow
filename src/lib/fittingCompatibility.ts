@@ -1,40 +1,84 @@
-import type { Part } from './db';
-type Port = 'left' | 'right' | 'top' | 'bottom' | 'actuator' | 'pressureLeft' | 'pressureRight';
-type Node = { id: string; tag: string; part?: string; kind?: string; pressureTap?: {regulatorId:string;side:'left'|'right'} };
-type Edge = { id: string; from?: string; to?: string; fromPort?: string; toPort?: string; assembly?: {type:string}[] };
-const ports = new Set<string>(['left', 'right', 'top', 'bottom', 'actuator']);
-const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' ');
-export function fittingWarnings(nodes: Node[], edges: Edge[], parts: Part[]) {
-  const byNode = new Map(nodes.map(node => [node.id, node]));
-  const byPart = new Map(parts.map(part => [part.id, part]));
-  const ordinary = edges.flatMap(edge => {
-    // An adapter separates the two component fittings; comparing them directly
-    // would report a mismatch even when the adapter is the intended transition.
-    if (edge.assembly?.some(item => item.type === 'adapter')) return [];
-    if (!edge.from || !edge.to || !edge.fromPort || !edge.toPort || !ports.has(edge.fromPort) || !ports.has(edge.toPort)) return [];
-    const a = byNode.get(edge.from), b = byNode.get(edge.to);
-    const af = a?.part && byPart.get(a.part)?.fittings?.[edge.fromPort as Port];
-    const bf = b?.part && byPart.get(b.part)?.fittings?.[edge.toPort as Port];
-    if (!a || !b || !af || !bf || !af.standard.trim() || !bf.standard.trim() || !af.size.trim() || !bf.size.trim() || af.end === 'other' || bf.end === 'other') return [];
-    if (normalize(af.standard) === normalize(bf.standard) && normalize(af.size) === normalize(bf.size) && af.end !== bf.end) return [];
-    return [{ id: edge.id, message: `${a.tag || a.id} (${af.size} ${af.end} ${af.standard}) <-> ${b.tag || b.id} (${bf.size} ${bf.end} ${bf.standard})` }];
-  });
-  const taps = nodes.flatMap(junction => {
-    const tap = junction.pressureTap, reg = tap && byNode.get(tap.regulatorId);
-    if (!tap || junction.kind !== 'junction' || reg?.kind !== 'regulator' || !edges.some(e => (e.from===junction.id && e.to===reg.id)||(e.to===junction.id && e.from===reg.id))) return [];
-    const fitting = reg.part && byPart.get(reg.part)?.fittings?.[tap.side === 'left' ? 'pressureLeft' : 'pressureRight'];
-    if (!fitting || !fitting.standard.trim() || !fitting.size.trim() || fitting.end==='other') return [];
-    return edges.flatMap(edge => {
-      if (edge.assembly?.some(item => item.type === 'adapter')) return [];
-      const otherId = edge.from===junction.id ? edge.to : edge.to===junction.id ? edge.from : undefined;
-      const port = edge.from===junction.id ? edge.toPort : edge.fromPort;
-      const other = otherId && byNode.get(otherId);
-      if (!other || other.kind!=='sensor' || !port || !ports.has(port)) return [];
-      const instrument = other.part && byPart.get(other.part)?.fittings?.[port as Port];
-      if (!instrument || !instrument.standard.trim() || !instrument.size.trim() || instrument.end==='other') return [];
-      if (normalize(fitting.standard)===normalize(instrument.standard) && normalize(fitting.size)===normalize(instrument.size) && fitting.end!==instrument.end) return [];
-      return [{id:edge.id,message:`${reg.tag} ${tap.side} pressure port (${fitting.size} ${fitting.end} ${fitting.standard}) <-> ${other.tag} (${instrument.size} ${instrument.end} ${instrument.standard})`}];
-    });
-  });
-  return [...ordinary,...taps];
+import type { Part } from './db'
+type Port = keyof NonNullable<Part['fittings']>
+type Fit = NonNullable<NonNullable<Part['fittings']>[Port]>
+type Node = {id:string;tag:string;kind?:string;symbolType?:string;part?:string;pressureTap?:{regulatorId:string;side:'left'|'right'}}
+type Item = {id:string;type:string;label:string;part?:string}
+type Edge = {id:string;from?:string;to?:string;fromPort?:string;toPort?:string;assembly?:Item[]}
+type End = {label:string;fit?:Fit}
+const norm=(s:string)=>s.trim().toLowerCase().replace(/\s+/g,' ')
+const standard=(s:string)=>norm(s).replace(/^yor[ -]?lok$/,'yor-lok')
+const size=(s:string)=>norm(s).replace(/(\d)\s*(?:in\.?|inches|inch|"|″)$/,'$1').replace(/\s*\/\s*/g,'/')
+function score(a?:Fit,b?:Fit){
+ if(!a||!b)return 0
+ const match=(a:string,b:string,w:number)=>!a||!b?0:a===b?w:-w
+ const pair=[standard(a.standard),standard(b.standard)]
+ const compression=pair.includes('tube')&&pair.includes('yor-lok')
+ return (compression?8:match(pair[0],pair[1],8))+match(size(a.size),size(b.size),3)+
+  (a.end==='other'||b.end==='other'?0:a.end!==b.end?1:-1)
 }
+function mismatch(a:End,b:End){
+ const x=a.fit,y=b.fit
+ if(!x||!y||![x,y].every(f=>f.standard.trim()&&f.size.trim()&&f.end!=='other')||score(x,y)===12)return
+ const desc=(f:Fit)=>f.size+' '+f.end+' '+f.standard
+ return a.label+' ('+desc(x)+') <-> '+b.label+' ('+desc(y)+')'
+}
+export function resolveFittings(nodes:Node[],edges:Edge[],parts:Part[]){
+ const byNode=new Map(nodes.map(n=>[n.id,n])),catalog=new Map(parts.map(p=>[p.id,p.fittings]))
+ const fittings=(id?:string)=>id?catalog.get(id):undefined
+ const flipped=new Set<string>(),orientations=new Map<string,string>()
+ const taps=new Map<string,Node>()
+ for(const n of nodes){
+  const reg=n.pressureTap&&byNode.get(n.pressureTap.regulatorId)
+  if(reg?.kind==='regulator'&&edges.some(e=>e.from===n.id&&e.to===reg.id||e.to===n.id&&e.from===reg.id))taps.set(n.id,reg)
+ }
+ function endpoint(e:Edge,start:boolean,reverse=false):End{
+  const n=byNode.get((start?e.from:e.to)??''),other=byNode.get((start?e.to:e.from)??'')
+  if(!n)return {label:''}
+  const reg=taps.get(n.id)
+  if(reg&&n.pressureTap){
+   const side=n.pressureTap.side
+   if(other===reg)return {label:''}
+   if(other?.kind==='sensor')return {label:reg.tag+' '+side+' pressure port',fit:fittings(reg.part)?.[side==='left'?'pressureLeft':'pressureRight']}
+   return {label:reg.tag,fit:fittings(reg.part)?.[side]}
+  }
+  const fs=fittings(n.part)
+  let port=(start?e.fromPort:e.toPort) as Port
+  if(reverse)port=port==='left'?'right':port==='right'?'left':port
+  const only=n.kind==='sensor'&&fs&&Object.keys(fs).length===1?Object.values(fs)[0]:undefined
+  return {label:n.tag||n.symbolType||n.id,fit:fs?.[port]??only}
+ }
+ // Optimize both ends together, including adjacent adapters. Ties keep inventory order.
+ function path(e:Edge,reverseA=false,reverseB=false){
+  let states=[{score:0,end:endpoint(e,true,reverseA),steps:[] as {item:Item;left:End;right:End;flip:boolean}[]}]
+  for(const item of e.assembly??[]){
+   const fs=fittings(item.part)
+   const choices=item.type==='adapter'&&(fs?.left||fs?.right)?[false,true]:[false]
+   states=choices.map(flip=>{
+    const left={label:item.label,fit:flip?fs?.right:fs?.left},right={label:item.label,fit:flip?fs?.left:fs?.right}
+    return states.map(s=>({score:s.score+score(s.end.fit,left.fit),end:right,steps:[...s.steps,{item,left,right,flip}]})).sort((a,b)=>b.score-a.score)[0]
+   })
+  }
+  const end=endpoint(e,false,reverseB)
+  return states.map(s=>({...s,score:s.score+score(s.end.fit,end.fit)})).sort((a,b)=>b.score-a.score)[0]
+ }
+ for(const n of nodes.filter(n=>n.symbolType==='adapter')){
+  const links=edges.filter(e=>e.from===n.id||e.to===n.id)
+  const total=(flip:boolean)=>links.reduce((sum,e)=>sum+path(e,e.from===n.id?flip:flipped.has(e.from??''),e.to===n.id?flip:flipped.has(e.to??'')).score,0)
+  if(total(true)>total(false))flipped.add(n.id)
+ }
+ const warnings:{id:string;message:string}[]=[]
+ for(const e of edges){
+  const a=flipped.has(e.from??''),b=flipped.has(e.to??'')
+  let last=endpoint(e,true,a)
+  const check=(next:End)=>{const message=next.label.endsWith(" pressure port")?mismatch(next,last):mismatch(last,next);if(message)warnings.push({id:e.id,message})}
+  for(const {item,left,right,flip} of path(e,a,b).steps){
+   check(left)
+   if(flip)flipped.add(item.id)
+   if(item.type==='adapter'&&(left.fit||right.fit))orientations.set(item.id,[left,right].map(x=>x.fit?.standard||'?').join(' → '))
+   last=right
+  }
+  check(endpoint(e,false,b))
+ }
+ return {warnings,flipped,orientations}
+}
+export const fittingWarnings=(...args:Parameters<typeof resolveFittings>)=>resolveFittings(...args).warnings

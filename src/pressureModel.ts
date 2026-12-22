@@ -7,7 +7,7 @@ export const roughnessMm:Record<Material,number>={stainless:.015,copper:.0015}
 export const tubeSizes=[{label:'3/8 in OD · 0.305 in ID',id:.305},{label:'1/2 in OD · 0.430 in ID',id:.430},{label:'3/4 in OD · 0.652 in ID',id:.652}]
 export type LineSpec={lengthM?:number;idIn?:number;material?:Material;roughnessMm?:number}
 export type HydraulicNode=SopNode&{cv?:number;volume?:number}
-export type HydraulicEdge={id:string;from?:string;to?:string;fromPort?:string;toPort?:string;hydraulics?:LineSpec}
+export type HydraulicEdge={id:string;from?:string;to?:string;fromPort?:string;toPort?:string;hydraulics?:LineSpec;segments?:(LineSpec & {label:string;adapter:boolean})[]}
 export type HydraulicPath={nodes:string[];edges:HydraulicEdge[]}
 export type PathSearch={paths:HydraulicPath[];truncated:boolean}
 
@@ -71,13 +71,28 @@ export function solvePath(path:HydraulicPath,nodes:HydraulicNode[],c:CaseInputs,
  const takeLoss=(dp:number,label:string)=>{if(dp===0)return;if(!Number.isFinite(dp)||dp<0||dp>=p-ATM){warnings.push(`${label}: demand exceeds available gauge pressure; downstream result unavailable.`);valid=false;return}if(c.fluid==='nitrogen'&&(gasFriction+dp)/gasReference>=.1){warnings.push(`${label}: cumulative friction ΔP ≥ 10% of absolute inlet pressure since source/regulator; compressible-flow model required.`);valid=false;return}p-=dp;gasFriction+=dp;loss+=dp/PSI}
  for(let i=0;i<path.nodes.length;i++){
   const n=byId.get(path.nodes[i]);if(!n){valid=false;warnings.push('Path refers to a missing component.');break}
-  if(i){const edge=path.edges[i-1],virtual=edge.id.startsWith('continuation:'),line=c.useDiagram?edge.hydraulics:undefined
+  if(i){const edge=path.edges[i-1],virtual=edge.id.startsWith('continuation:')
+   const segments=c.useDiagram&&edge.segments?.length?(edge.from===path.nodes[i-1]?edge.segments:[...edge.segments].reverse()):undefined
+   for(const [index,line] of (segments??[c.useDiagram?edge.hydraulics:undefined]).entries()){
+    const section=segments?.[index],rowId=section?edge.id+':'+index:edge.id
+    if(section?.adapter){
+     warnings.push(section.label+': adapter local loss excluded (no loss coefficient).')
+     push(rowId,section.label,'Adapter · loss excluded',null)
+     continue
+    }
+    if(section&&(section.lengthM===undefined||section.idIn===undefined||section.roughnessMm===undefined)){
+     valid=false
+     warnings.push(section.label+': supply length, ID and material or roughness in Assembly.')
+     push(rowId,section.label,'Incomplete assembly segment',null)
+     continue
+    }
    // An entered total route length is distributed evenly only for segments missing physical length.
-   const missing=path.edges.filter(e=>!e.id.startsWith('continuation:')&&(!c.useDiagram||e.hydraulics?.lengthM===undefined)).length
+   const missing=path.edges.filter(e=>!e.id.startsWith('continuation:')&&(!c.useDiagram||(!e.segments?.length&&e.hydraulics?.lengthM===undefined))).length
    const length=virtual?0:line?.lengthM??c.lengthM/Math.max(1,missing),id=(line?.idIn??c.idIn)*.0254,rough=(line?.roughnessMm??(line?.material?roughnessMm[line.material]:c.roughnessMm))/1000
    let re=0,f=0,mach=0,dp=0
    try{if(!Number.isFinite(length)||length<0||!positive(id)||!Number.isFinite(rough)||rough<0)throw Error('Invalid physical line length, ID or roughness.');if(!blocked&&valid&&c.flow>0){const q=props(),area=Math.PI*id*id/4,v=c.flow/(q.density*area);re=q.density*v*id/q.viscosity;f=frictionFactor(re,rough/id);mach=v/q.sound;dp=f*length/id*q.density*v*v/2;if(mach>=.3){warnings.push('Mach ≥ 0.3: compressible-flow model required.');valid=false}if(re>=2300&&re<4000)warnings.push('Transitional friction factor is approximate.');if(valid)takeLoss(dp,`Line ${i}`)}}catch(e){warnings.push(String((e as Error).message));valid=false}
-   push(edge.id,virtual?'Numbered continuation':`Line ${i} · ${length.toFixed(3)} m · ${(id/.0254).toFixed(3)} in ID`,virtual?'Virtual connection':'Darcy–Weisbach',valid&&!blocked?dp/PSI:null,{re,factor:f,mach})
+   push(rowId,virtual?'Numbered continuation':`${section?.label??'Line '+i} · ${length.toFixed(3)} m · ${(id/.0254).toFixed(3)} in ID`,virtual?'Virtual connection':'Darcy–Weisbach',valid&&!blocked?dp/PSI:null,{re,factor:f,mach})
+   }
   }
   if(blocked||!valid){push(n.id,n.tag||n.kind,blocked?'Isolated · trapped pressure unknown':'Unavailable',null);continue}
   if(n.kind==='valve'&&n.state!=='open'){push(n.id,n.tag,'Closed · upstream pressure');blocked=true;warnings.push(`${n.tag} is closed; pressure beyond it may be trapped, not zero.`);continue}
