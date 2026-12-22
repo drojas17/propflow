@@ -125,4 +125,15 @@ if(process.argv[2]){
  assert.equal(context.sopFluidPreview(project.nodes,project.edges,project.sop,13,context.sopState(project.nodes,project.sop,13)).initial.nodeFluids.get(tank.id),'GN2')
  console.log('OSIRIS steps 13/14: FTV-1 starts IPA, settles GN2, and TK-1 retains GN2 after closing.')
 }
+// A vent on a tee is an open branch. A valve downstream can still isolate a second outlet.
+{
+ const branch=[nodes[0],n('tee','junction',{symbolType:'tee',ventsToAmbient:true}),n('isolate','valve',{state:'open'}),n('end','fitting',{symbolType:'adapter',ventsToAmbient:true})]
+ const pipes=branch.slice(1).map((item,i)=>({id:'pipe'+i,from:branch[i].id,to:item.id,fromPort:'right',toPort:'left'}))
+ const run=()=>context.sopMovingEdges(branch,pipes,context.trace(branch,pipes,true),new Map())
+ assert.deepEqual([...run().suppliedVents].sort(),['end','tee'])
+ branch[2].state='closed'
+ assert.deepEqual([...run().suppliedVents],['tee'])
+ branch[1].ventsToAmbient=false
+ assert.equal(run().suppliedVents.size,0)
+}
 console.log('SOP fluid checks passed: nitrogen displacement, isolation, venting, pressure-driven flow, pump direction, step inheritance, rewind and immutable drawing.')

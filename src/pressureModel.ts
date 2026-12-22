@@ -33,7 +33,7 @@ export function findPaths(nodes:HydraulicNode[],edges:HydraulicEdge[],source:str
   if(regulator&&ids.length&&input!=='left'&&input!=='right')return
   const next=[...ids,id]
   if(id===destination){paths.push({nodes:next,edges:es});return}
-  if(ids.length&&(n.boundary==='ambient'||n.ventsToAmbient))return
+  if(ids.length&&(n.boundary==='ambient'||n.ventsToAmbient&&(n.kind!=='junction'&&n.kind!=='fitting')))return
   seen.add(id)
   for(const link of adj.get(id)??[]){if(directional&&link.out!=='right')continue;if(link.out==='actuator'||regulator&&(link.out!=='left'&&link.out!=='right'||link.out===input))continue;visit(link.other,next,[...es,link.edge],link.input);if(budget<0||paths.length>=16)break}
   seen.delete(id)
@@ -96,7 +96,9 @@ export function solvePath(path:HydraulicPath,nodes:HydraulicNode[],c:CaseInputs,
   }
   if(blocked||!valid){push(n.id,n.tag||n.kind,blocked?'Isolated · trapped pressure unknown':'Unavailable',null);continue}
   if(n.kind==='valve'&&n.state!=='open'){push(n.id,n.tag,'Closed · upstream pressure');blocked=true;warnings.push(`${n.tag} is closed; pressure beyond it may be trapped, not zero.`);continue}
-  if(i<path.nodes.length-1&&(n.boundary==='ambient'||n.ventsToAmbient)){blocked=true;warnings.push(`${n.tag} vents before the destination.`);push(n.id,n.tag,'Open vent · no steady demand solution',null);continue}
+  if(i<path.nodes.length-1&&n.ventsToAmbient&&(n.kind==='junction'||n.kind==='fitting')){
+   warnings.push((n.tag||'Fitting')+': open vent branch. This route assumes the prescribed flow throughout and excludes flow lost to atmosphere.')
+  }else if(i<path.nodes.length-1&&(n.boundary==='ambient'||n.ventsToAmbient)){blocked=true;warnings.push(`${n.tag} vents before the destination.`);push(n.id,n.tag,'Open vent · no steady demand solution',null);continue}
   if(n.symbolType==='relief-valve'){
    const setting=n.crackingPressure
    const open=setting!==undefined&&Number.isFinite(setting)&&setting>0&&p>=setting*PSI+ATM

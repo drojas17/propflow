@@ -31,7 +31,7 @@ function SupplyPressureAnalysis({nodes,edges,document,index,pressureLabel,hidden
  const sources=nodes.filter(n=>n.kind==='tank'&&(n.tankRole==='source'||n.boundary==='supply'))
  const [sourceId,setSourceId]=useState(''),[destinationId,setDestinationId]=useState(''),[pathIndex,setPathIndex]=useState(0)
  const source=sources.find(n=>n.id===sourceId)??sources.find(n=>n.fluid==='GN2'&&(n.pressure??0)>0)??sources.find(n=>n.fluid==='GN2')??sources[0]
- const destinations=useMemo(()=>nodes.filter(n=>n.id!==source?.id&&n.kind!=='electrical'&&n.kind!=='junction'),[nodes,source?.id])
+ const destinations=useMemo(()=>nodes.filter(n=>n.id!==source?.id&&n.kind!=='electrical'&&(n.kind!=='junction'||n.ventsToAmbient)),[nodes,source?.id])
  const preferredDestination=useMemo(()=>{
   if(!source)return undefined
   const candidates=[...destinations].filter(n=>n.tankRole!=='source'&&n.boundary!=='supply'&&!(n.kind==='sensor'&&['thermocouple','load-cell'].includes(n.symbolType??'')))
@@ -73,7 +73,7 @@ function SupplyPressureAnalysis({nodes,edges,document,index,pressureLabel,hidden
   <header><small>PRESSURE LADDER · EXPLORATORY CASE</small><h2>{hotfire?'Nominal hotfire':index<0?'Initial state':document.steps[index]?.title||'SOP state'}</h2><p>{hotfire?'Feed valves open, ambient vent valves closed, regulators at nominal settings.':'Cumulative SOP commands applied, including valve isolation and regulator settings.'} The pressure label changes the display. Calculations use psig. Case controls and failure overrides are local; they do not operate or edit diagram hardware.</p></header>
   <div className="pressure-controls">
    <label>Source tank<select value={source?.id??''} onChange={e=>{setSourceId(e.target.value);setDestinationId('');setPathIndex(0);setLiquidConfirmed(false)}}><option value="" disabled>Select a source</option>{sources.map(n=><option key={n.id} value={n.id}>{n.tag} · {n.fluid??'unknown fluid'}</option>)}</select></label>
-   <label>Destination / line<select value={destination?.id??''} onChange={e=>{setDestinationId(e.target.value);setPathIndex(0)}}><option value="" disabled>Select destination</option>{destinations.map(n=><option key={n.id} value={n.id}>{n.tag||n.kind} · {n.fluid??'inherited'}</option>)}</select></label>
+   <label>Destination / line<select value={destination?.id??''} onChange={e=>{setDestinationId(e.target.value);setPathIndex(0)}}><option value="" disabled>Select destination</option>{destinations.map(n=><option key={n.id} value={n.id}>{n.tag||n.kind}{n.ventsToAmbient?' (vent)':''} · {n.fluid??'inherited'}</option>)}</select></label>
    <label>Connected route<select value={Math.min(pathIndex,Math.max(0,search.paths.length-1))} onChange={e=>setPathIndex(+e.target.value)}>{search.paths.length?search.paths.map((p,i)=><option value={i} key={i}>{i+1}: {p.nodes.map(id=>nodes.find(n=>n.id===id)?.tag||'junction').join(' → ')}</option>):<option>No connected process path</option>}</select></label>
    <NumberField label="Demand on this route (kg/s)" value={flow} onChange={setFlow} min={0}/>
    <NumberField label={`Source pressure (${pressureLabel})`} value={inputs.sourcePsig} onChange={n=>source&&setPressure({...pressure,[source.id]:n})} min={0}/>
