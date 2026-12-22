@@ -582,14 +582,31 @@ function FittingVent({n,edges,update}:{n:Node;edges:Edge[];update:(p:Partial<Nod
    n.ventsToAmbient&&<p>Always open to atmosphere. Use a separate valve for a switchable vent.</p>}
  </>
 }
+function JunctionOpenings({n,edges,nodes,c}:{n:Node;edges:Edge[];nodes:Node[];c:string}){
+ const attached=edges.filter(e=>e.from===n.id||e.to===n.id)
+ const capacity=junctionType(n,edges)==='cross'?4:3
+ const unused=Math.max(0,capacity-attached.length-Number(!!n.ventsToAmbient))
+ const occupied=new Set<string>()
+ for(const edge of attached){
+  const route=edgeRoute(edge,nodes)
+  if(edge.to===n.id)route.reverse()
+  const p=route.find(p=>Math.hypot(p.x-n.x,p.y-n.y)>.01)
+  if(!p)continue
+  const dx=p.x-n.x,dy=p.y-n.y
+  occupied.add(Math.abs(dx)>=Math.abs(dy)?dx<0?'left':'right':dy<0?'top':'bottom')
+ }
+ if(n.ventsToAmbient)occupied.add(ventOutlet(n,edges,nodes))
+ const dirs=[['right',1,0],['left',-1,0],['bottom',0,1],['top',0,-1]] as const
+ return <g data-open-junction="" stroke={c} strokeWidth="2.2">{dirs.filter(([side])=>!occupied.has(side)).slice(0,unused).map(([side,x,y])=><line key={side} x1={x*4} y1={y*4} x2={x*19} y2={y*19}/>)}</g>
+}
 function junctionType(n:Node,edges:Edge[]){
  const count=edges.filter(e=>e.from===n.id||e.to===n.id).length+Number(!!n.ventsToAmbient)
  return n.pressureTap?'tap':n.symbolType==='cross'||count>=4?'cross':'tee'
 }
 function Symbol({edges=[],networkNodes=[],n,pressureLabel,selected,energized=true,ventColor,connecting,connectMode,onDown,onClick,onPortDown,onLabelDown,label,detail,custom,override,onLabelDoubleClick}:{edges?:Edge[];networkNodes?:Node[];n:Node;pressureLabel:PressureLabelUnit;selected:boolean;energized?:boolean;ventColor?:string;connecting:boolean;connectMode?:boolean;onDown:(e:React.PointerEvent)=>void;onClick:(e:React.MouseEvent)=>void;onPortDown:(port:PortName,e:React.PointerEvent<SVGElement>)=>void;onLabelDown:(e:React.PointerEvent<SVGTextElement>)=>void;onLabelDoubleClick?:(n:Node,e:React.MouseEvent)=>void;label:{x:number;y:number;anchor:'start'|'middle'|'end'};detail:'schematic'|'assembly';custom?:CustomSymbol;override?:CustomSymbol}){const isLoadCell=n.symbolType==='load-cell',base=isLoadCell?'#a7b1bf':(colors[n.fluid||'']||'#a7b1bf'),c=energized?base:'var(--inactive-symbol,'+(isLoadCell?'#a7b1bf':'#65736f')+')',opacity=energized||n.kind==='electrical'?1:'var(--inactive-symbol-opacity,'+(isLoadCell?'1':'.42')+')',[tankRx,tankRy]=radius(n),tankCap=Math.min(18,Math.max(12,tankRy*.2)),vb=nodeVisualBounds(n,custom,override),vPad=8;if(n.kind==='junction'||n.symbolType==='tee'||n.symbolType==='cross')return <g data-junction={junctionType(n,edges)} transform={`translate(${n.x} ${n.y})`} onClick={onClick} onPointerDown={onDown} aria-label="Pipe junction" style={{cursor:'move'}}><circle r={11} fill="transparent"/>{(selected||connecting)&&<circle r={10} fill="none" stroke="#55d7ff" strokeWidth="2" pointerEvents="none"/>} {n.ventsToAmbient&&<g aria-label="Ambient vent" transform={`rotate(${n.rotation??0})`}><VentIndicator n={n} edges={edges} nodes={networkNodes} c={ventColor??c}/></g>}
  {detail==='assembly'&&!n.pressureTap&&<g pointerEvents="none">
-  <rect x="-10" y="-10" width="20" height="20" rx="5" fill="var(--symbol-bg)" stroke={c} strokeWidth="2"/>
-  <text textAnchor="middle" y="4" fontSize="11" fontWeight="700" fill="var(--symbol-text)">{junctionType(n,edges)==='cross'?'X':'T'}</text>
+  <JunctionOpenings n={n} edges={edges} nodes={networkNodes} c={c}/>
+  <circle r="4" fill={c} stroke="var(--symbol-bg)" strokeWidth="2"/>
   {n.tag&&<text x="12" y="-13" fontSize="11" fill="var(--symbol-text)">{n.tag}</text>}
  </g>}
  {(detail!=='assembly'||n.pressureTap)&&<circle r={detail==='assembly'?7:4} fill={detail==='assembly'?'#9da8ae':c} stroke="var(--symbol-bg)" strokeWidth="2" pointerEvents="none"/>}{selected&&!connectMode&&(['left','right','top','bottom'] as PortName[]).map(port=><circle key={port} aria-label={`Start pipe ${port}`} cx={port==='left'?-18:port==='right'?18:0} cy={port==='top'?-18:port==='bottom'?18:0} r={5} fill="#55d7ff" stroke="var(--symbol-bg)" strokeWidth="1.5" style={{cursor:'crosshair'}} onPointerDown={e=>onPortDown(port,e)} onClick={e=>e.stopPropagation()}/>)}</g>;return <g transform={`translate(${n.x} ${n.y})`} onPointerDown={onDown} onClick={onClick} className="symbol" data-energized={energized} opacity={opacity} aria-label={`${n.tag} ${n.kind}`}><rect x={vb.x1-vPad} y={vb.y1-vPad} width={vb.x2-vb.x1+vPad*2} height={vb.y2-vb.y1+vPad*2} fill="transparent" style={{pointerEvents:connectMode?"none":"all"}}/><g transform={`rotate(${n.rotation??0})`}>
