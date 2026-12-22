@@ -9,6 +9,7 @@ Live site: https://propflow.drojas.me — Daniel Rojas (drojas17) is the owner; 
 - Remotes: `personal` = git@github.com:drojas17/propflow.git (deploy source), `mit` = https://github.mit.edu/Liquid-Propulsion-Controls/Prop-flow.git.
 - Push to both `personal` and `mit` by default, unless Daniel explicitly requests otherwise.
 - Run `git status` and `git log --oneline -5` before editing: other agents (Kev, other Codex sessions) edit this repo in parallel and may have committed. Don't clobber their work.
+- When working on an active PropFlow diagram, first save its current server snapshot with `node --env-file=.env scripts/backup-project.mjs <project-id>` and repeat before deploying. Backups stay in the ignored projects/<project-id>/backups directory. Use a separate local import for verification. Never reload the user's editing tab or write to their diagram for testing. Server snapshots cannot include edits still confined to their tab.
 - Build before every commit: `npm run build` (tsc -b && vite build) must pass.
 - A change is not done until it's built, pushed to both personal and mit, and verified on the live site through the path Daniel actually uses.
 - Stay inside this project folder. Don't delete untracked files (e.g. build_push_tmp.ps1, *.bat helpers) without asking.

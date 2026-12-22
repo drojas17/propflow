@@ -1,0 +1,25 @@
+.local-backups {
+  width: min(680px, 94vw);
+  max-height: 78vh;
+  border: 1px solid #426070;
+  border-radius: 12px;
+  padding: 22px;
+  color: var(--symbol-text, #dae7ef);
+  background: var(--panel-bg, #0b1720);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.local-backups::backdrop { background: #020912a8; }
+.local-backups h2 { margin: 0 0 10px; }
+.local-backups .backup-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid #63829a5c;
+}
+.local-backups .backup-row > div { flex: 1 1 250px; overflow-wrap: anywhere; }
+.local-backups button { cursor: pointer; padding: 7px 10px; border: 1px solid #37657a; border-radius: 6px; background: #12445a; color: white; }
+.local-backups button:hover { background: #116384; }
+.local-backups [role=alert] { color: #e38b64; }

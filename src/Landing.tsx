@@ -3,10 +3,10 @@ import type { User } from '@supabase/supabase-js'
 import { ArrowRight, CircleGauge, Download, FolderOpen, GitBranch, Plus, Rocket, Table2, Upload, Waypoints } from 'lucide-react'
 import rocketLogo from './assets/rocket-team-logo.png'
 
-export default function Landing({user,signIn,signOut,projects,names,onRenameProject,onOpenProject,onNewProject,onTour,onImportJSON,onDownloadProject}:{
+export default function Landing({user,signIn,signOut,projects,names,onRenameProject,onOpenProject,onNewProject,onTour,onBackups,onImportJSON,onDownloadProject}:{
   user:User|null;signIn:()=>void;signOut:()=>void;projects:string[];
   onOpenProject:(id:string)=>void;onNewProject:()=>void;onTour:()=>void;
-  onImportJSON:(file:File)=>void;onDownloadProject:(id:string)=>void;
+  onBackups:()=>void;onImportJSON:(file:File)=>void;onDownloadProject:(id:string)=>void;
   names:Record<string,string>;onRenameProject:(id:string,name:string)=>Promise<void>;
 }){
   const fileRef=useRef<HTMLInputElement>(null)
@@ -36,7 +36,7 @@ export default function Landing({user,signIn,signOut,projects,names,onRenameProj
         <span className="landing-or">or jump straight into a project</span>
       </div>
       <div className="landing-projects">
-        <div className="landing-projects-head"><h2><FolderOpen size={17}/> Projects</h2><span><button className="ghost" onClick={()=>fileRef.current?.click()}><Upload size={15}/> Import JSON</button><button className="ghost" onClick={onNewProject}><Plus size={15}/> New project</button></span></div>
+        <div className="landing-projects-head"><h2><FolderOpen size={17}/> Projects</h2><span><button className="ghost" onClick={onBackups}>Local backups</button><button className="ghost" onClick={()=>fileRef.current?.click()}><Upload size={15}/> Import JSON</button><button className="ghost" onClick={onNewProject}><Plus size={15}/> New project</button></span></div>
         <input ref={fileRef} type="file" accept=".json,application/json" style={{display:'none'}} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)onImportJSON(f)}}/>
         {projects.length===0&&<p className="landing-empty">No projects yet &mdash; create your first one.</p>}
         <div className="landing-grid">{projects.map(id=><div key={id} className="project-card"><button className="project-open" onClick={()=>onOpenProject(id)}><b>{names[id]||id.toUpperCase()}</b><span>Open <ArrowRight size={14}/></span></button><button className="project-download" onClick={()=>onDownloadProject(id)} title={`Download ${id} as a JSON file`} aria-label={`Download ${id} JSON`}><Download size={15}/></button><button className="project-rename" onClick={()=>{setRenameId(id);setName(names[id]||id.toUpperCase());setError('')}} aria-label={`Rename ${names[id]||id}`}>Rename</button></div>)}</div>
