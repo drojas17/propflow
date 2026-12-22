@@ -1,0 +1,19 @@
+.assembly-part .assembly-inventory { min-width: 0; }
+.assembly-part .assembly-inventory input { width: 100%; box-sizing: border-box; }
+.assembly-inventory [role=listbox] {
+  max-height: 180px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-top: 3px;
+  border: 1px solid #375466;
+  border-radius: 5px;
+  color: var(--symbol-text, #dbe7ef);
+  background: var(--panel-bg, #0b1720);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.assembly-inventory [role=listbox] > div { padding: 7px 8px; }
+.assembly-inventory [role=option] { cursor: pointer; }
+.assembly-inventory [role=option]:hover,
+.assembly-inventory [aria-selected=true] { background: #146279; color: white; }
