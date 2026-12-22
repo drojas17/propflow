@@ -8,7 +8,7 @@ const extract=(source,name)=>{const start=source.search(new RegExp(`function ${n
 const context=vm.createContext({rotatePoint:(p,c,a)=>{const r=a*Math.PI/180,x=p.x-c.x,y=p.y-c.y;return{x:c.x+x*Math.cos(r)-y*Math.sin(r),y:c.y+x*Math.sin(r)+y*Math.cos(r)}},ventsToAmbient:n=>n.boundary==='ambient'||n.ventsToAmbient&&(n.kind!=='valve'||n.state==='open')})
 const behavior=readFileSync('src/symbolBehavior.ts','utf8')
 const inferred=app.slice(app.indexOf('function inferredPort('),app.indexOf('\n',app.indexOf('function inferredPort(')))
-vm.runInContext(stripTypeScriptTypes([inferred,extract(behavior,'reliefOpens'),...['flowGraph','trace','displacedReceiverTanks','sopVentedEdges','sopFluidPreview','sopMovingEdges'].map(n=>extract(app,n)),extract(model,'initialValve').split('\n')[0],extract(model,'sopState')].join('\n')),context)
+vm.runInContext(stripTypeScriptTypes([extract(app,'portSide'),inferred,extract(behavior,'reliefOpens'),...['loosePoint','looseJunction','joinLooseEnd','flowGraph','trace','displacedReceiverTanks','sopVentRoutes','sopFluidPreview','sopMovingEdges'].map(n=>extract(app,n)),extract(model,'initialValve').split('\n')[0],extract(model,'sopState')].join('\n')),context)
 const n=(id,kind,extra={})=>({id,tag:id,kind,x:0,y:0,...extra})
 const nodes=[n('nitrogen','tank',{fluid:'GN2',pressure:1000,tankRole:'source'}),n('reg','regulator',{pressure:250}),n('tank','tank',{fluid:'IPA',fluidLocked:true,tankRole:'receiver'}),n('throttle','valve',{state:'open'}),n('vent','ambient',{boundary:'ambient'})]
 const edges=[['nitrogen','reg'],['reg','tank'],['tank','throttle'],['throttle','vent']].map(([from,to],i)=>({id:`e${i}`,from,to,fromPort:'right',toPort:'left'}))
@@ -82,6 +82,39 @@ assert.equal(movement(pumpSop,7).circulation.size,0,'stopping the pump stops cir
 assert.equal(movement(pumpSop,8).circulation.size,0,'running the pump cannot circulate a vented loop');
 const throughSop={...pumpSop,steps:[{actions:[{type:'open',target:'fill'},{type:'open',target:'vent'}]}]};
 assert.deepEqual([...movement(throughSop,0).pressure.keys()],['loop5','loop2','loop1','loop0'],'a live supply to atmosphere keeps animating only its through-path');
+
+// A two-adapter line ending at the gauge tap is still a stub until explicitly joined.
+{
+ const tap=n('tap','junction',{x:40,y:20})
+ const fixture=[nodes[0],nodes[1],tap,n('PG-2','sensor'),n('orifice','custom'),
+  n('fill','valve',{state:'closed',cv:0}),n('check','control',{symbolType:'check-valve'}),
+  n('dampener','tank',{tankRole:'receiver',fluid:'GN2'}),n('meter','sensor'),n('PT','sensor',{symbolType:'transducer'})]
+ const pipe=(from,to)=>({id:from+'-'+to,from,to,fromPort:'right',toPort:'left'})
+ const stub={id:'adapters',from:'orifice',fromPort:'left',end:{x:40,y:20},assembly:[{type:'adapter'},{type:'adapter'}]}
+ const plumbing=[edges[0],pipe('tap','reg'),pipe('PG-2','tap'),pipe('orifice','fill'),pipe('fill','check'),pipe('check','dampener'),pipe('dampener','meter'),pipe('meter','PT')]
+ plumbing[1].toPort='right'
+ const sequence={initial:{},regulators:{},steps:[{actions:[{type:'regulator',target:'reg',value:25}]},{actions:[{type:'open',target:'fill'}]}]}
+ const at=(index,line)=>context.trace(context.sopState(fixture,sequence,index),[...plumbing,line],true)
+ assert(at(1,stub).activeNodes.has('PG-2'))
+ assert(!at(1,stub).activeNodes.has('orifice'))
+ assert.equal(context.looseJunction(stub,fixture),tap)
+ assert(!context.looseJunction(stub,[...fixture,{...tap,id:'other'}]))
+ assert(!context.looseJunction({...stub,from:undefined,start:{x:1,y:1}},fixture))
+ const joined=context.joinLooseEnd(stub,tap)
+ assert.equal(joined.assembly,stub.assembly)
+ assert.equal(joined.end,undefined)
+ assert.equal(stub.to,undefined)
+ assert.equal(context.joinLooseEnd({to:'orifice',start:stub.end},tap).from,'tap')
+ assert(!at(-1,joined).activeEdges.has('adapters'))
+ assert(at(0,joined).activeEdges.has('adapters'))
+ assert(at(0,joined).activeNodes.has('fill'))
+ for(const id of ['check','dampener','meter','PT']){
+  assert(!at(0,joined).activeNodes.has(id))
+  assert(at(1,joined).activeNodes.has(id))
+ }
+ assert.equal(fixture.find(x=>x.id==='fill').state,'closed')
+}
+
 if(process.argv[2]){
  const project=JSON.parse(readFileSync(process.argv[2],'utf8'))
  const p=context.sopFluidPreview(project.nodes,project.edges,project.sop,12,context.sopState(project.nodes,project.sop,12))
