@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {stripTypeScriptTypes} from 'node:module'
 import vm from 'node:vm'
-const source=readFileSync('src/App.tsx','utf8'),names=['radius','rotatePoint','portPoint','boundaryToward','edgeAxis','edgeRoute','movedEdgeWaypoints','nudgeDiagram']
-const code=names.map(name=>{const start=source.indexOf(`function ${name}(`);const end=['movedEdgeWaypoints','nudgeDiagram'].includes(name)?source.indexOf('\n}',start)+2:source.indexOf('\n',start);return source.slice(start,end)}).join('\n')
+const source=readFileSync('src/App.tsx','utf8'),names=['radius','rotatePoint','portSide','inletCount','portPoint','boundaryToward','edgeAxis','edgeRoute','movedEdgeWaypoints','nudgeDiagram']
+const code=names.map(name=>{const start=source.indexOf(`function ${name}(`);const end=name==='portPoint'?source.indexOf('\nfunction portAxis(',start):['portSide','inletCount','movedEdgeWaypoints','nudgeDiagram'].includes(name)?source.indexOf('\n}',start)+2:source.indexOf('\n',start);return source.slice(start,end)}).join('\n')
 const ctx=vm.createContext({});vm.runInContext(stripTypeScriptTypes(code),ctx)
 const plain=x=>JSON.parse(JSON.stringify(x)),size={w:850,h:580}
 const nodes=[{id:'a',kind:'valve',x:180,y:240},{id:'j',kind:'junction',x:330,y:240},{id:'g',kind:'sensor',x:330,y:120},{id:'b',kind:'valve',x:480,y:240}]

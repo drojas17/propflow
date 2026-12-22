@@ -3,8 +3,8 @@ import {readFileSync} from 'node:fs'
 import {stripTypeScriptTypes} from 'node:module'
 import vm from 'node:vm'
 const source=readFileSync(new URL('../src/App.tsx',import.meta.url),'utf8')
-const names=['radius','rotatePoint','portPoint','boundaryToward','edgeAxis','edgeRoute','movedEdgeWaypoints']
-const functions=names.map(name=>{const start=source.indexOf(`function ${name}(`);assert(start>=0);const end=name==='movedEdgeWaypoints'?source.indexOf('\n}',start)+2:source.indexOf('\n',start);return source.slice(start,end)}).join('\n')
+const names=['radius','rotatePoint','portSide','inletCount','portPoint','boundaryToward','edgeAxis','edgeRoute','movedEdgeWaypoints']
+const functions=names.map(name=>{const start=source.indexOf(`function ${name}(`);assert(start>=0);const end=name==='portPoint'?source.indexOf('\nfunction portAxis(',start):['portSide','inletCount','movedEdgeWaypoints'].includes(name)?source.indexOf('\n}',start)+2:source.indexOf('\n',start);return source.slice(start,end)}).join('\n')
 const context=vm.createContext({});vm.runInContext(stripTypeScriptTypes(functions),context)
 const plain=x=>JSON.parse(JSON.stringify(x))
 const nodes=[{id:'v',kind:'valve',x:1544,y:479,portRx:18,portRy:40},{id:'j',kind:'junction',x:1601,y:479}]

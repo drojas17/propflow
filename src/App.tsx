@@ -78,7 +78,7 @@ const librarySections:{title:string;items:LibraryItem[]}[]=[
  {title:'Sensors',items:[{label:'Pressure gauge',kind:'sensor',symbolType:'gauge',prefix:'PG'},{label:'Pressure transducer',kind:'sensor',symbolType:'transducer',prefix:'PT'},{label:'Thermocouple',kind:'sensor',symbolType:'thermocouple',prefix:'TC'},{label:'Load cell',kind:'sensor',symbolType:'load-cell',prefix:'LC'}]},
  {title:'Combustion chambers',items:[{label:'TCA',kind:'control',symbolType:'tca',prefix:'TCA'},{label:'ASI',kind:'control',symbolType:'asi',prefix:'ASI'}]},
  {title:'Connections',items:[{label:'Numbered continuation',kind:'fitting',symbolType:'continuation',prefix:'CONT'}]},
- {title:'Fittings & hardware',items:[{label:'T fitting',kind:'junction',symbolType:'tee',prefix:'TEE'},{label:'Cross fitting',kind:'junction',symbolType:'cross',prefix:'X'},{label:'Reducer / adapter',kind:'fitting',symbolType:'adapter',prefix:'ADP'},{label:'Rigid tube',kind:'fitting',symbolType:'tube',prefix:'TUBE'},{label:'Flex hose',kind:'fitting',symbolType:'flex-hose',prefix:'FH'}]},
+ {title:'Fittings & hardware',items:[{label:'T fitting',kind:'junction',symbolType:'tee',prefix:'TEE'},{label:'Cross fitting',kind:'junction',symbolType:'cross',prefix:'X'},{label:'Reducer / adapter',kind:'fitting',symbolType:'adapter',prefix:'ADP'}]},
 ]
 
 const editableBuiltIns:Partial<Record<SymbolType,CustomSymbol>>={
@@ -347,7 +347,7 @@ function inletCount(n:Node,side:Side){
 }
 function portPoint(n:Node,port:PortName){
  const side=portSide(port)
- if(n.kind!=='junction'&&(side==='left'||side==='right')){
+ if(n.kind!=='junction'&&n.symbolType!=='tee'&&n.symbolType!=='cross'&&(side==='left'||side==='right')){
   const [rx,ry]=radius(n),distance=n.portOffsets?.[side]??n.portRx??rx
   const count=inletCount(n,side),slot=port===side?1:port.endsWith(':2')?2:3
   const spacing=Math.max(16,ry*0.65)
@@ -385,6 +385,60 @@ function InlineParts({edge,layout,route,flipped}:{flipped:Set<string>;edge:Edge;
 function edgeAxis(edge:Edge){if(edge.bendAxis)return edge.bendAxis;return edge.fromPort==='top'||edge.fromPort==='bottom'||edge.toPort==='top'||edge.toPort==='bottom'?'y':'x'}
 function edgeRoute(edge:Edge,nodes:Node[]){const a=edge.from?nodes.find(n=>n.id===edge.from):undefined,b=edge.to?nodes.find(n=>n.id===edge.to):undefined,rawStart=edge.start??(a?{x:a.x,y:a.y}:{x:0,y:0}),rawEnd=edge.end??(b?{x:b.x,y:b.y}:{x:rawStart.x+100,y:rawStart.y}),start=a?(edge.fromPort?portPoint(a,edge.fromPort):boundaryToward(a,rawEnd)):rawStart,end=b?(edge.toPort?portPoint(b,edge.toPort):boundaryToward(b,start)):rawEnd;if((edge.from&&!a)||(edge.to&&!b))return[];if(edge.waypoints?.length)return[start,...edge.waypoints,end];if(!a||!b)return[start,end];if(edgeAxis(edge)==='y'){const bend=edge.bend??(start.y+end.y)/2;return[start,{x:start.x,y:bend},{x:end.x,y:bend},end]}const bend=edge.bend??(start.x+end.x)/2;return[start,{x:bend,y:start.y},{x:bend,y:end.y},end]}
 // Split the rendered route, preserving bends and original component ports.
+// Project onto the drawn run, including its actual ports and elbows.
+function insertOnRun(nodes:Node[],target:Edge,junction:Node){
+ // A second split changes one neighbor of each existing sliding junction.
+ const result=nodes.map(n=>{
+  if(n.id===junction.id)return junction
+  const old=n.id===target.from?target.to:n.id===target.to?target.from:undefined
+  if(!old||!n.slide||n.slide.a!==old&&n.slide.b!==old)return n
+  return {...n,slide:{a:n.slide.a===old?junction.id:n.slide.a,b:n.slide.b===old?junction.id:n.slide.b}}
+ })
+ if(!result.some(n=>n.id===junction.id))result.push(junction)
+ return result
+}
+function junctionRun(node:Node,nodes:Node[],edges:Edge[]){
+ if(!node.slide)return
+ const link=(id:string)=>edges.find(e=>e.from===node.id&&e.to===id||e.to===node.id&&e.from===id)
+ const a=link(node.slide.a),b=link(node.slide.b)
+ if(!a||!b||a===b)return
+ const left=edgeRoute(a,nodes),right=edgeRoute(b,nodes)
+ if(a.from===node.id)left.reverse()
+ if(b.to===node.id)right.reverse()
+ const route:Point[]=[]
+ for(const p of [...left,...right]){
+  const last=route.at(-1),prev=route.at(-2)
+  if(last&&Math.hypot(p.x-last.x,p.y-last.y)<.001)continue
+  if(prev&&last){
+   const dx=last.x-prev.x,dy=last.y-prev.y
+   if(Math.abs(dx*(p.y-last.y)-dy*(p.x-last.x))<.001&&dx*(p.x-last.x)+dy*(p.y-last.y)>=0)route.pop()
+  }
+  route.push(p)
+ }
+ if(route.length<2)return
+ return {a,b,route}
+}
+function slideWaypoints(run:NonNullable<ReturnType<typeof junctionRun>>,hit:ReturnType<typeof projectToRoute>,edge:Edge,nodeId:string){
+ const first=edge.id===run.a.id
+ const points=first?run.route.slice(1,hit.segment+1):run.route.slice(hit.segment+1,-1)
+ const end=first?run.route[0]:run.route.at(-1)!
+ if(!points.length)points.push({x:(end.x+hit.p.x)/2,y:(end.y+hit.p.y)/2})
+ if(first?edge.from===nodeId:edge.to===nodeId)points.reverse()
+ return points
+}
+function junctionCandidate(p:Point,nodes:Node[],edges:Edge[],zoom:number,controls:Set<string>,exclude?:string){
+ let best:(ReturnType<typeof projectToRoute>&{edge:Edge})|undefined
+ for(const edge of edges){
+  if(!edge.from||!edge.to||edge.from===exclude||edge.to===exclude||controls.has(edge.id))continue
+  const route=edgeRoute(edge,nodes)
+  if(route.length<2)continue
+  const hit=projectToRoute(p,route)
+  if(hit.d>(12/zoom)**2||best&&hit.d>=best.d)continue
+  if([route[0],route.at(-1)!].some(pt=>Math.hypot(pt.x-hit.p.x,pt.y-hit.p.y)<4/zoom))continue
+  best={edge,...hit}
+ }
+ return best
+}
 function splitRenderedEdge(edge:Edge,nodes:Node[],hit:{p:Point;segment:number},junction:string):[Edge,Edge]{
  const route=edgeRoute(edge,nodes),a=nodes.find(n=>n.id===edge.from),b=nodes.find(n=>n.id===edge.to);
  const fixedPort=(node:Node|undefined,port:PortName|undefined,p:Point):PortName|undefined=>{if(port||!node||node.kind==='junction')return port;const local=rotatePoint(p,node,-(node.rotation??0));return `border:${local.x-node.x}:${local.y-node.y}`};
@@ -980,7 +1034,8 @@ const [nodes,setNodes]=useState<Node[]>([])
    if(pts.size<2)touchPinch.current=null;
    if(touchPan.current&&touchPan.current.id===e.pointerId)touchPan.current=null;
  };
- const add=(kind:Kind,autoConnect=false,symbolType?:SymbolType,prefix?:string,customId?:string,at?:Point)=>{if(readOnlyRef.current)return;if(symbolType==='tube'||symbolType==='flex-hose'){addTube(symbolType==='flex-hose'?'flex':'tube',at);return}checkpoint();const defaults:Partial<Record<Kind,SymbolType>>={tank:'tank',valve:'manual-ball',sensor:'transducer',regulator:'regulator',ambient:'ambient',fitting:'tee',custom:'custom'},id=uid(),origin=active,proposed=at??(origin?{x:origin.x+135,y:origin.y}:{x:520,y:200}),tagPrefix=prefix??kind[0].toUpperCase(),n:Node={id,kind,symbolType:symbolType??defaults[kind],customId,tag:kind==='ambient'?'ATM':symbolType==='continuation'?nextContinuationTag(nodes):nextTag(tagPrefix,nodes),x:Math.max(60,Math.min(canvasSize.w-60,proposed.x)),y:Math.max(55,Math.min(canvasSize.h-55,proposed.y)),state:kind==='valve'?'closed':undefined,fluid:origin?.fluid??'GN2',volume:kind==='tank'?1:undefined,meop:kind==='tank'?100:undefined,mawp:kind==='tank'?150:undefined,tankRole:kind==='tank'?'receiver':undefined,fluidLocked:kind==='tank'?true:undefined,boundary:kind==='ambient'?'ambient':undefined,pressure:kind==='ambient'?0:undefined};const drawing=customId?customSymbols.find(s=>s.id===customId):symbolType?(symbolOverrides[symbolType]??editableBuiltIns[symbolType]):undefined;if(drawing&&kind!=='junction')Object.assign(n,symbolPortRadii(drawing),applyCustomBehavior(n,drawing));if(kind==='junction'&&at){
+ const add=(kind:Kind,autoConnect=false,symbolType?:SymbolType,prefix?:string,customId?:string,at?:Point)=>{if(readOnlyRef.current)return;if(symbolType==='tube'||symbolType==='flex-hose'){addTube(symbolType==='flex-hose'?'flex':'tube',at);return}checkpoint();const defaults:Partial<Record<Kind,SymbolType>>={tank:'tank',valve:'manual-ball',sensor:'transducer',regulator:'regulator',ambient:'ambient',fitting:'tee',custom:'custom'},id=uid(),origin=active,proposed=at??(origin?{x:origin.x+135,y:origin.y}:{x:520,y:200}),tagPrefix=prefix??kind[0].toUpperCase(),n:Node={id,kind,symbolType:symbolType??defaults[kind],customId,tag:kind==='ambient'?'ATM':symbolType==='continuation'?nextContinuationTag(nodes):nextTag(tagPrefix,nodes),x:Math.max(60,Math.min(canvasSize.w-60,proposed.x)),y:Math.max(55,Math.min(canvasSize.h-55,proposed.y)),state:kind==='valve'?'closed':undefined,fluid:origin?.fluid??'GN2',volume:kind==='tank'?1:undefined,meop:kind==='tank'?100:undefined,mawp:kind==='tank'?150:undefined,tankRole:kind==='tank'?'receiver':undefined,fluidLocked:kind==='tank'?true:undefined,boundary:kind==='ambient'?'ambient':undefined,pressure:kind==='ambient'?0:undefined};const drawing=customId?customSymbols.find(s=>s.id===customId):symbolType?(symbolOverrides[symbolType]??editableBuiltIns[symbolType]):undefined;if(drawing&&kind!=='junction')Object.assign(n,symbolPortRadii(drawing),applyCustomBehavior(n,drawing));let splitTarget:Edge|undefined
+ if(kind==='junction'&&at){
   const controls=actuatorEdges(nodes,edges)
   const hit=edges.filter(e=>e.from&&e.to&&!controls.has(e.id)).map(edge=>({edge,...projectToRoute(at,edgeRoute(edge,nodes))})).filter(h=>h.d<=(12/zoom)**2).sort((a,b)=>a.d-b.d)[0]
   if(hit){
@@ -991,16 +1046,17 @@ const [nodes,setNodes]=useState<Node[]>([])
    }
    const run=edgeRoute(hit.edge,nodes)
    if([run[0],run.at(-1)!].every(pt=>Math.hypot(pt.x-hit.p.x,pt.y-hit.p.y)>4/zoom)){
+    splitTarget=hit.edge
     Object.assign(n,hit.p,{slide:{a:hit.edge.from,b:hit.edge.to},fluid:nodes.find(m=>m.id===hit.edge.from)?.fluid})
     explicitlyDeletedRef.current.add('edge:'+hit.edge.id)
     setEdges(v=>[...v.filter(e=>e.id!==hit.edge.id),...splitRenderedEdge(hit.edge,nodes,hit,id)])
    }
   }
  }
- setNodes(v=>[...v,n]);if(autoConnect&&origin&&!at)setEdges(v=>[...v,{id:uid(),from:origin.id,to:id}]);setSelected(id);setSelectedIds([id]);setSelectedEdge(null);setSelectedShape(null);setSaved(false)}
+ setNodes(v=>splitTarget?insertOnRun(v,splitTarget,n):[...v,n]);if(autoConnect&&origin&&!at)setEdges(v=>[...v,{id:uid(),from:origin.id,to:id}]);setSelected(id);setSelectedIds([id]);setSelectedEdge(null);setSelectedShape(null);setSaved(false)}
  const nodeClick=(id:string,e:React.MouseEvent)=>{e.stopPropagation();if(didDrag.current){didDrag.current=false;return}if(tool==='connect'||tool==='branch'){if(!connectStart){setConnectStart(id);return}if(connectStart!==id&&!edges.some(x=>(x.from===connectStart&&x.to===id)||(x.from===id&&x.to===connectStart))){checkpoint();setEdges(v=>[...v,{id:uid(),from:connectStart,to:id}])}setConnectStart(null);setTool('select');setSaved(false);return}if(e.shiftKey){const next=selectedIds.includes(id)?selectedIds.filter(x=>x!==id):[...selectedIds,id];setSelectedIds(next);setSelected(next.at(-1)??'')}else{setSelectedIds([id]);setSelected(id)}setSelectedEdge(null);setSelectedShape(null)}
  const dragLabel=(id:string,e:React.PointerEvent<SVGTextElement>)=>{if(tool!=='select')return;e.preventDefault();e.stopPropagation();const svg=e.currentTarget.ownerSVGElement!,start=point(svg,e.clientX,e.clientY),node=nodes.find(n=>n.id===id);if(!node)return;const ox=node.labelX??0,oy=node.labelY??0,base=autoLabelPosition(node,nodes,edges),baseX=node.x+base.x,baseY=node.y+base.y,targets=nodes.filter(m=>m.id!==id&&m.kind!=='junction'&&m.kind!=='tank'&&m.symbolType!=='continuation').map(m=>{const l=autoLabelPosition(m,nodes,edges);return{x:m.x+l.x+(m.labelX??0),y:m.y+l.y+(m.labelY??0)}});checkpoint();setSelectedIds([id]);setSelected(id);const move=(ev:PointerEvent)=>{const p=point(svg,ev.clientX,ev.clientY);let lx=ox+p.x-start.x,ly=oy+p.y-start.y;setGuideX(null);setGuideY(null);if(ev.shiftKey){const vertical=Math.abs(ly-oy)>=Math.abs(lx-ox);if(vertical){const snap=targets.map(t=>t.x).sort((a,b)=>Math.abs(a-(baseX+lx))-Math.abs(b-(baseX+lx)))[0];if(snap!==undefined&&Math.abs(snap-(baseX+lx))<=24){lx=snap-baseX;setGuideX(snap)}}else{const snap=targets.map(t=>t.y).sort((a,b)=>Math.abs(a-(baseY+ly))-Math.abs(b-(baseY+ly)))[0];if(snap!==undefined&&Math.abs(snap-(baseY+ly))<=24){ly=snap-baseY;setGuideY(snap)}}}setNodes(v=>v.map(n=>n.id===id?{...n,labelX:lx,labelY:ly}:n));setSaved(false)};const up=()=>{setGuideX(null);setGuideY(null);window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up)};window.addEventListener('pointermove',move);window.addEventListener('pointerup',up)}
- const spliceEdge=(edge:Edge,e:React.MouseEvent)=>{e.stopPropagation();if((tool!=='connect'&&tool!=='branch')||!connectStart||edge.from===connectStart||edge.to===connectStart)return;const a=nodes.find(n=>n.id===edge.from),b=nodes.find(n=>n.id===edge.to),svg=(e.currentTarget as SVGGElement).ownerSVGElement;if(!a||!b||!svg)return;const route=edgeRoute(edge,nodes),raw=point(svg,e.clientX,e.clientY),hit=projectToRoute(raw,route);checkpoint();explicitlyDeletedRef.current.add('edge:'+edge.id);if(tool==='connect'){setNodes(v=>v.map(n=>n.id===connectStart?{...n,x:hit.p.x,y:hit.p.y}:n));setEdges(v=>[...v.filter(x=>x.id!==edge.id),...splitRenderedEdge(edge,nodes,hit,connectStart)])}else{const junction=uid(),j:Node={id:junction,kind:'junction',symbolType:'tee',tag:'',x:hit.p.x,y:hit.p.y,fluid:a.fluid,slide:{a:edge.from!,b:edge.to!}};setNodes(v=>[...v,j]);setEdges(v=>[...v.filter(x=>x.id!==edge.id),...splitRenderedEdge(edge,nodes,hit,junction),{id:uid(),from:junction,to:connectStart}])}setConnectStart(null);setTool('select');setSaved(false)}
+ const spliceEdge=(edge:Edge,e:React.MouseEvent)=>{e.stopPropagation();if((tool!=='connect'&&tool!=='branch')||!connectStart||edge.from===connectStart||edge.to===connectStart)return;const a=nodes.find(n=>n.id===edge.from),b=nodes.find(n=>n.id===edge.to),svg=(e.currentTarget as SVGGElement).ownerSVGElement;if(!a||!b||!svg)return;const route=edgeRoute(edge,nodes),raw=point(svg,e.clientX,e.clientY),hit=projectToRoute(raw,route);checkpoint();explicitlyDeletedRef.current.add('edge:'+edge.id);if(tool==='connect'){setNodes(v=>v.map(n=>n.id===connectStart?{...n,x:hit.p.x,y:hit.p.y}:n));setEdges(v=>[...v.filter(x=>x.id!==edge.id),...splitRenderedEdge(edge,nodes,hit,connectStart)])}else{const junction=uid(),j:Node={id:junction,kind:'junction',symbolType:'tee',tag:'',x:hit.p.x,y:hit.p.y,fluid:a.fluid,slide:{a:edge.from!,b:edge.to!}};setNodes(v=>insertOnRun(v,edge,j));setEdges(v=>[...v.filter(x=>x.id!==edge.id),...splitRenderedEdge(edge,nodes,hit,junction),{id:uid(),from:junction,to:connectStart}])}setConnectStart(null);setTool('select');setSaved(false)}
  const nearestPort=(p:Point,excludeId?:string)=>{let best:{nodeId:string;port:PortName;d:number}|null=null;for(const n of nodes){if(n.id===excludeId)continue;if(hasFreeformPerimeterPorts(n)){const border=nearestBorderPort(n,p);if(border.d<=24/zoom&&(!best||border.d<best.d))best={nodeId:n.id,...border}}for(const {port,p:q} of portsFor(n)){const d=Math.hypot(p.x-q.x,p.y-q.y);if(d<=24/zoom&&(!best||d<best.d))best={nodeId:n.id,port,d}}}return best}
  const startPortConnection=(nodeId:string,port:PortName,e:React.PointerEvent<SVGElement>)=>{e.preventDefault();e.stopPropagation();const svg=e.currentTarget.ownerSVGElement!,start=portPoint(nodes.find(n=>n.id===nodeId)!,port),id=uid(),ctrlEdges=actuatorEdges(nodes,edges);
   // A click on a port must not persist a zero-length pipe or count as a link.
@@ -1017,8 +1073,44 @@ const [nodes,setNodes]=useState<Node[]>([])
    window.removeEventListener('pointerup',up)
    if(!begin(ev))return
    move(ev)
-   if(candidate){setEdges(v=>v.map(edge=>edge.id===id?{...edge,to:candidate!.nodeId,toPort:candidate!.port,end:undefined}:edge))}else if(lineHit){const target=lineHit.edge,a=nodes.find(n=>n.id===target.from)!,b=nodes.find(n=>n.id===target.to)!,hp=lineHit.point,routePts=edgeRoute(target,nodes),nearA=a.id!==nodeId&&Math.hypot(hp.x-routePts[0].x,hp.y-routePts[0].y)<=14/zoom,nearB=!nearA&&b.id!==nodeId&&Math.hypot(hp.x-routePts[routePts.length-1].x,hp.y-routePts[routePts.length-1].y)<=14/zoom,nearJ=nodes.filter(n=>n.kind==='junction'&&Math.hypot(n.x-hp.x,n.y-hp.y)<=14/zoom&&Math.sqrt(projectToRoute({x:n.x,y:n.y},routePts).d)<=6/zoom).sort((m,n)=>Math.hypot(m.x-hp.x,m.y-hp.y)-Math.hypot(n.x-hp.x,n.y-hp.y))[0];if(nearA||nearB){const t=nearA?a:b;setEdges(v=>v.map(edge=>edge.id===id?{...edge,to:t.id,toPort:nearA?target.fromPort:target.toPort,end:undefined}:edge))}else if(nearJ){setEdges(v=>v.map(edge=>edge.id===id?{...edge,to:nearJ.id,toPort:undefined,end:undefined}:edge))}else{explicitlyDeletedRef.current.add('edge:'+target.id);const J:Node={id:uid(),kind:'junction',symbolType:'tee',tag:'',x:hp.x,y:hp.y,fluid:a.fluid,slide:{a:target.from!,b:target.to!}};const halves=splitRenderedEdge(target,nodes,{p:hp,segment:lineHit.segment},J.id);setNodes(v=>[...v,J]);setEdges(v=>[...v.filter(x=>x.id!==target.id).map(x=>x.id===id?{...x,to:J.id,toPort:undefined,end:undefined}:x),...halves])}}setSnapTarget(null)};window.addEventListener('pointermove',move);window.addEventListener('pointerup',up)}
- const dragEdgeEndpoint=(edgeId:string,endName:'start'|'end',e:React.PointerEvent<SVGCircleElement>)=>{e.preventDefault();e.stopPropagation();const svg=e.currentTarget.ownerSVGElement!,edge=edges.find(x=>x.id===edgeId);if(!edge)return;checkpoint();let candidate:{nodeId:string;port:PortName;d:number}|null=null;const movingFrom=endName==='start',otherId=movingFrom?edge.to:edge.from,move=(ev:PointerEvent)=>{const p=point(svg,ev.clientX,ev.clientY);candidate=nearestPort(p,otherId);setSnapTarget(candidate);setEdges(v=>v.map(x=>x.id!==edgeId?x:(movingFrom?{...x,from:undefined,fromPort:undefined,start:candidate?portPoint(nodes.find(n=>n.id===candidate!.nodeId)!,candidate.port):p,waypoints:undefined}:{...x,to:undefined,toPort:undefined,end:candidate?portPoint(nodes.find(n=>n.id===candidate!.nodeId)!,candidate.port):p,waypoints:undefined})));setSaved(false)},up=()=>{if(candidate)setEdges(v=>v.map(x=>x.id!==edgeId?x:(movingFrom?{...x,from:candidate!.nodeId,fromPort:candidate!.port,start:undefined}:{...x,to:candidate!.nodeId,toPort:candidate!.port,end:undefined})));setSnapTarget(null);window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up)};window.addEventListener('pointermove',move);window.addEventListener('pointerup',up)}
+   if(candidate){setEdges(v=>v.map(edge=>edge.id===id?{...edge,to:candidate!.nodeId,toPort:candidate!.port,end:undefined}:edge))}else if(lineHit){const target=lineHit.edge,a=nodes.find(n=>n.id===target.from)!,b=nodes.find(n=>n.id===target.to)!,hp=lineHit.point,routePts=edgeRoute(target,nodes),nearA=a.id!==nodeId&&Math.hypot(hp.x-routePts[0].x,hp.y-routePts[0].y)<=14/zoom,nearB=!nearA&&b.id!==nodeId&&Math.hypot(hp.x-routePts[routePts.length-1].x,hp.y-routePts[routePts.length-1].y)<=14/zoom,nearJ=nodes.filter(n=>n.kind==='junction'&&Math.hypot(n.x-hp.x,n.y-hp.y)<=14/zoom&&Math.sqrt(projectToRoute({x:n.x,y:n.y},routePts).d)<=6/zoom).sort((m,n)=>Math.hypot(m.x-hp.x,m.y-hp.y)-Math.hypot(n.x-hp.x,n.y-hp.y))[0];if(nearA||nearB){const t=nearA?a:b;setEdges(v=>v.map(edge=>edge.id===id?{...edge,to:t.id,toPort:nearA?target.fromPort:target.toPort,end:undefined}:edge))}else if(nearJ){setEdges(v=>v.map(edge=>edge.id===id?{...edge,to:nearJ.id,toPort:undefined,end:undefined}:edge))}else{explicitlyDeletedRef.current.add('edge:'+target.id);const J:Node={id:uid(),kind:'junction',symbolType:'tee',tag:'',x:hp.x,y:hp.y,fluid:a.fluid,slide:{a:target.from!,b:target.to!}};const halves=splitRenderedEdge(target,nodes,{p:hp,segment:lineHit.segment},J.id);setNodes(v=>insertOnRun(v,target,J));setEdges(v=>[...v.filter(x=>x.id!==target.id).map(x=>x.id===id?{...x,to:J.id,toPort:undefined,end:undefined}:x),...halves])}}setSnapTarget(null)};window.addEventListener('pointermove',move);window.addEventListener('pointerup',up)}
+ const dragEdgeEndpoint=(edgeId:string,endName:'start'|'end',e:React.PointerEvent<SVGCircleElement>)=>{
+  e.preventDefault();e.stopPropagation()
+  const svg=e.currentTarget.ownerSVGElement!,edge=edges.find(x=>x.id===edgeId)
+  if(!edge)return
+  checkpoint()
+  const movingFrom=endName==='start',otherId=movingFrom?edge.to:edge.from
+  const controls=actuatorEdges(nodes,edges),targets=edges.filter(t=>t.id!==edgeId)
+  let candidate:ReturnType<typeof nearestPort>=null,hit:ReturnType<typeof junctionCandidate>
+  const move=(ev:PointerEvent)=>{
+   const p=point(svg,ev.clientX,ev.clientY)
+   candidate=nearestPort(p,otherId)
+   hit=candidate||controls.has(edgeId)?undefined:junctionCandidate(p,nodes,targets,zoom,controls)
+   const end=candidate?portPoint(nodes.find(n=>n.id===candidate!.nodeId)!,candidate.port):hit?.p??p
+   setSnapTarget(candidate);setJunctionSnap(hit?.p??null)
+   setEdges(v=>v.map(x=>x.id!==edgeId?x:movingFrom?
+    {...x,from:undefined,fromPort:undefined,start:end,waypoints:undefined}:
+    {...x,to:undefined,toPort:undefined,end,waypoints:undefined}))
+   setSaved(false)
+  }
+  const up=()=>{
+   const target=hit?.edge
+   const junction:Node|undefined=target&&hit?{id:uid(),kind:'junction',symbolType:'tee',tag:'',...hit.p,
+    fluid:nodes.find(n=>n.id===target.from)?.fluid,slide:{a:target.from!,b:target.to!}}:undefined
+   const nodeId=candidate?.nodeId??junction?.id,port=candidate?.port
+   let halves:Edge[]=[]
+   if(junction&&target&&hit){
+    halves=splitRenderedEdge(target,nodes,hit,junction.id)
+    explicitlyDeletedRef.current.add('edge:'+target.id)
+    setNodes(v=>insertOnRun(v,target,junction))
+   }
+   if(nodeId)setEdges(v=>[...v.filter(x=>x.id!==target?.id).map(x=>x.id!==edgeId?x:movingFrom?
+    {...x,from:nodeId,fromPort:port,start:undefined}:{...x,to:nodeId,toPort:port,end:undefined}),...halves])
+   setSnapTarget(null);setJunctionSnap(null)
+   window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up)
+  }
+  window.addEventListener('pointermove',move);window.addEventListener('pointerup',up)
+ }
  const dragEdgeBend=(edgeId:string,e:React.PointerEvent<SVGCircleElement>)=>{
   e.preventDefault();e.stopPropagation();const svg=e.currentTarget.ownerSVGElement!,edge=edges.find(x=>x.id===edgeId);if(!edge)return;
   const axis=edgeAxis(edge),route=edgeRoute(edge,nodes),coordinate=(p:Point)=>axis==='x'?p.x:p.y;
@@ -1029,7 +1121,17 @@ const [nodes,setNodes]=useState<Node[]>([])
   const up=()=>{setGuideX(null);setGuideY(null);window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up)};window.addEventListener('pointermove',move);window.addEventListener('pointerup',up)
  }
  const edgeDown=(edgeId:string,e:React.PointerEvent<SVGGElement>)=>{if(tool!=='select')return;e.preventDefault();e.stopPropagation();const svg=e.currentTarget.ownerSVGElement!,edge=edges.find(x=>x.id===edgeId);if(!edge)return;const route=edgeRoute(edge,nodes),a=route[0],b=route[route.length-1],start=point(svg,e.clientX,e.clientY);setSelected('');setSelectedIds([]);setSelectedShape(null);setSelectedEdge(edgeId);let moved=false;const move=(ev:PointerEvent)=>{const p=point(svg,ev.clientX,ev.clientY),dx=p.x-start.x,dy=p.y-start.y;if(!moved){if(Math.hypot(dx,dy)*zoom<4)return;checkpoint();moved=true;didDrag.current=true}setEdges(v=>v.map(x=>x.id===edgeId?{...x,from:undefined,to:undefined,fromPort:undefined,toPort:undefined,start:{x:a.x+dx,y:a.y+dy},end:{x:b.x+dx,y:b.y+dy},waypoints:undefined}:x));setSaved(false)},up=()=>{setTimeout(()=>{didDrag.current=false},0);window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up)};window.addEventListener('pointermove',move);window.addEventListener('pointerup',up)}
- const dragNode=(id:string,e:React.PointerEvent)=>{if(tool!=='select')return;e.preventDefault();e.stopPropagation();const group=selectedIds.includes(id)?selectedIds:[id],origins=new Map(nodes.filter(n=>group.includes(n.id)).map(n=>[n.id,{x:n.x,y:n.y}])),anchor=origins.get(id)!,dragEdges=new Map(edges.map(edge=>[edge.id,edge]));if(!selectedIds.includes(id)&&!e.shiftKey){setSelectedIds([id]);setSelected(id)}setSelectedEdge(null);setSelectedShape(null);const svg=(e.currentTarget as SVGGElement).ownerSVGElement!,start=point(svg,e.clientX,e.clientY);let captured=false,finalP:Point|null=null;const move=(ev:PointerEvent)=>{if(!captured){checkpoint();captured=true;didDrag.current=true;if(!selectedIds.includes(id)){setSelectedIds([id]);setSelected(id)}}const p=point(svg,ev.clientX,ev.clientY);let dx=p.x-start.x,dy=p.y-start.y;if(ev.shiftKey){
+ const [junctionSnap,setJunctionSnap]=useState<Point|null>(null)
+ const dragNode=(id:string,e:React.PointerEvent)=>{if(tool!=='select')return;e.preventDefault();e.stopPropagation();const group=selectedIds.includes(id)?selectedIds:[id],origins=new Map(nodes.filter(n=>group.includes(n.id)).map(n=>[n.id,{x:n.x,y:n.y}])),anchor=origins.get(id)!,dragEdges=new Map(edges.map(edge=>[edge.id,edge]));if(!selectedIds.includes(id)&&!e.shiftKey){setSelectedIds([id]);setSelected(id)}setSelectedEdge(null);setSelectedShape(null);const svg=(e.currentTarget as SVGGElement).ownerSVGElement!,start=point(svg,e.clientX,e.clientY);let captured=false,finalP:Point|null=null;
+const dragged=nodes.find(n=>n.id===id)!
+const singleJunction=group.length===1&&(dragged.kind==='junction'||dragged.symbolType==='tee'||dragged.symbolType==='cross')
+const run=singleJunction?junctionRun(dragged,nodes,edges):undefined
+const capacity=edges.filter(edge=>edge.from===id||edge.to===id).length+Number(!!dragged.ventsToAmbient)
+const controls=singleJunction?actuatorEdges(nodes,edges):new Set<string>()
+let incoming:ReturnType<typeof junctionCandidate>
+const move=(ev:PointerEvent)=>{if(!captured){if(Math.hypot(ev.clientX-e.clientX,ev.clientY-e.clientY)<3)return
+ if(layout)setDragLayout(layout)
+ checkpoint();captured=true;didDrag.current=true;if(!selectedIds.includes(id)){setSelectedIds([id]);setSelected(id)}}const p=point(svg,ev.clientX,ev.clientY);let dx=p.x-start.x,dy=p.y-start.y;if(ev.shiftKey){
   const selfNode=nodes.find(n=>n.id===id)!,snap=snapConnectedNode(selfNode,nodes,edges,group,{x:dx,y:dy});
   const alignH=snap?.axis==='x'||(!snap&&Math.abs(dx)>=Math.abs(dy)),snapped=!!snap;
   if(snap){dx=snap.delta.x;dy=snap.delta.y;setGuideX(snap.axis==='y'?snap.guide:null);setGuideY(snap.axis==='x'?snap.guide:null)}
@@ -1039,16 +1141,37 @@ const [nodes,setNodes]=useState<Node[]>([])
     else{const snap=nodes.filter(n=>!group.includes(n.id)).map(n=>n.x).sort((a,b)=>Math.abs(a-(anchor.x+dx))-Math.abs(b-(anchor.x+dx)))[0];if(snap!==undefined){dx=snap-anchor.x;setGuideX(snap);setGuideY(null);applied=true}}
     if(!applied){setGuideX(null);setGuideY(null)}
   }
-}const jSelf=nodes.find(n=>n.id===id);if(jSelf?.kind==='junction'&&jSelf.slide&&group.length===1){const JA=nodes.find(n=>n.id===jSelf.slide!.a),JB=nodes.find(n=>n.id===jSelf.slide!.b);if(JA&&JB){const wA=(e:Edge|undefined,rev:boolean)=>!e?.waypoints?[]:rev?[...e.waypoints].reverse():e.waypoints,eAJ=edges.find(x=>(x.from===id&&x.to===JA.id)||(x.to===id&&x.from===JA.id)),eBJ=edges.find(x=>(x.from===id&&x.to===JB.id)||(x.to===id&&x.from===JB.id)),path=[{x:JA.x,y:JA.y},...wA(eAJ,eAJ?.to===JA.id),{x:jSelf.x,y:jSelf.y},...wA(eBJ,eBJ?.from===JB.id),{x:JB.x,y:JB.y}],pj=projectToRoute(p,path).p;dx=pj.x-anchor.x;dy=pj.y-anchor.y;setGuideX(null);setGuideY(null)}}finalP={x:anchor.x+dx,y:anchor.y+dy};setNodes(v=>v.map(n=>{const origin=origins.get(n.id);return origin?{...n,x:Math.max(60,Math.min(canvasSize.w-60,origin.x+dx)),y:Math.max(55,Math.min(canvasSize.h-55,origin.y+dy))}:n}));
+}
+ const desired={x:anchor.x+dx,y:anchor.y+dy}
+ const slide=run?projectToRoute(desired,run.route):undefined
+ if(singleJunction&&!run&&!dragged.pressureTap&&capacity<=2){
+  incoming=junctionCandidate(desired,nodes,edges,zoom,controls,id)
+  if(incoming&&nodes.some(n=>n.id!==id&&n.kind==='junction'&&Math.hypot(n.x-desired.x,n.y-desired.y)<14/zoom))incoming=undefined
+  setJunctionSnap(incoming?.p??null)
+ }
+ const snappedPoint=slide?.p??incoming?.p
+ if(snappedPoint){dx=snappedPoint.x-anchor.x;dy=snappedPoint.y-anchor.y;setGuideX(null);setGuideY(null)}
+ finalP={x:anchor.x+dx,y:anchor.y+dy};setNodes(v=>v.map(n=>{const origin=origins.get(n.id);return origin?{...n,x:Math.max(60,Math.min(canvasSize.w-60,origin.x+dx)),y:Math.max(55,Math.min(canvasSize.h-55,origin.y+dy))}:n}));
 // Anchor fixed endpoints and compute every frame from the drag-start geometry.
 const nextNodes=nodes.map(n=>{const origin=origins.get(n.id);return origin?{...n,x:Math.max(60,Math.min(canvasSize.w-60,origin.x+dx)),y:Math.max(55,Math.min(canvasSize.h-55,origin.y+dy))}:n});
 setEdges(v=>v.map(e=>{
- const original=dragEdges.get(e.id);if(!original?.waypoints?.length)return e;
- const jnTop=nodes.find(n=>n.id===id);if(jnTop?.kind==='junction'&&jnTop.slide&&group.length===1&&((e.from===id&&(e.to===jnTop.slide.a||e.to===jnTop.slide.b))||(e.to===id&&(e.from===jnTop.slide.a||e.from===jnTop.slide.b))))return e;
+ const original=dragEdges.get(e.id)
+ if(run&&slide&&original&&(e.id===run.a.id||e.id===run.b.id)){
+  return {...e,waypoints:slideWaypoints(run,slide,original,id)}
+ }
+ if(!original?.waypoints?.length)return e
  if(!origins.has(original.from??'')&&!origins.has(original.to??''))return e;
  return{...e,waypoints:movedEdgeWaypoints(original,nodes,nextNodes)};
 }));
-setSaved(false)};const up=()=>{setGuideY(null);setGuideX(null);const jUp=nodes.find(n=>n.id===id);if(finalP&&jUp?.kind==='junction'&&group.length===1){const other=nodes.filter(n=>n.id!==id&&n.kind==='junction'&&Math.hypot(n.x-finalP!.x,n.y-finalP!.y)<=14/zoom).sort((m,n)=>Math.hypot(m.x-finalP!.x,m.y-finalP!.y)-Math.hypot(n.x-finalP!.x,n.y-finalP!.y))[0];if(other&&!jUp.pressureTap&&!other.pressureTap&&!jUp.part&&!jUp.tag&&!jUp.ventsToAmbient){setNodes(v=>v.filter(n=>n.id!==id).map(n=>{if(!n.slide||(n.slide.a!==id&&n.slide.b!==id))return n;let na=n.slide.a===id?other.id:n.slide.a,nb=n.slide.b===id?other.id:n.slide.b;if(na===n.id)na=jUp.slide&&jUp.slide.a!==other.id?jUp.slide.a:jUp.slide&&jUp.slide.b!==other.id?jUp.slide.b:na;if(nb===n.id)nb=jUp.slide&&jUp.slide.b!==other.id?jUp.slide.b:jUp.slide&&jUp.slide.a!==other.id?jUp.slide.a:nb;return{...n,slide:na===nb||na===n.id||nb===n.id?undefined:{a:na,b:nb}}}));setEdges(v=>v.map(e=>({...e,from:e.from===id?other.id:e.from,to:e.to===id?other.id:e.to})).filter(e=>!(e.from&&e.from===e.to&&e.from===other.id)));setSelected(other.id);setSelectedIds([other.id]);setSaved(false)}}setTimeout(()=>{didDrag.current=false},0);window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up)};window.addEventListener('pointermove',move);window.addEventListener('pointerup',up)}
+setSaved(false)};const up=()=>{setGuideY(null);setGuideX(null);setJunctionSnap(null);setDragLayout(null)
+ const jUp=dragged
+ if(incoming&&finalP&&singleJunction){
+  const target=incoming.edge,halves=splitRenderedEdge(target,nodes,incoming,id)
+  explicitlyDeletedRef.current.add('edge:'+target.id)
+  setNodes(v=>insertOnRun(v,target,{...jUp,kind:'junction',...incoming!.p,slide:{a:target.from!,b:target.to!}}))
+  setEdges(v=>[...v.filter(edge=>edge.id!==target.id),...halves])
+  setSelected(id);setSelectedIds([id]);setSaved(false)
+ }else if(finalP&&singleJunction){const other=nodes.filter(n=>n.id!==id&&n.kind==='junction'&&Math.hypot(n.x-finalP!.x,n.y-finalP!.y)<=14/zoom).sort((m,n)=>Math.hypot(m.x-finalP!.x,m.y-finalP!.y)-Math.hypot(n.x-finalP!.x,n.y-finalP!.y))[0];if(other&&!jUp.pressureTap&&!other.pressureTap&&!jUp.part&&!jUp.tag&&!jUp.ventsToAmbient){setNodes(v=>v.filter(n=>n.id!==id).map(n=>{if(!n.slide||(n.slide.a!==id&&n.slide.b!==id))return n;let na=n.slide.a===id?other.id:n.slide.a,nb=n.slide.b===id?other.id:n.slide.b;if(na===n.id)na=jUp.slide&&jUp.slide.a!==other.id?jUp.slide.a:jUp.slide&&jUp.slide.b!==other.id?jUp.slide.b:na;if(nb===n.id)nb=jUp.slide&&jUp.slide.b!==other.id?jUp.slide.b:jUp.slide&&jUp.slide.a!==other.id?jUp.slide.a:nb;return{...n,slide:na===nb||na===n.id||nb===n.id?undefined:{a:na,b:nb}}}));setEdges(v=>v.map(e=>({...e,from:e.from===id?other.id:e.from,to:e.to===id?other.id:e.to})).filter(e=>!(e.from&&e.from===e.to&&e.from===other.id)));setSelected(other.id);setSelectedIds([other.id]);setSaved(false)}}setTimeout(()=>{didDrag.current=false},0);window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up)};window.addEventListener('pointermove',move);window.addEventListener('pointerup',up)}
  const marquee=(e:React.PointerEvent<SVGRectElement>)=>{if(tool!=='select')return;e.preventDefault();const svg=e.currentTarget.ownerSVGElement!,start=point(svg,e.clientX,e.clientY),extend=e.shiftKey;setSelectionBox({x1:start.x,y1:start.y,x2:start.x,y2:start.y});const move=(ev:PointerEvent)=>{const p=point(svg,ev.clientX,ev.clientY);setSelectionBox({x1:start.x,y1:start.y,x2:p.x,y2:p.y})};const up=(ev:PointerEvent)=>{const end=point(svg,ev.clientX,ev.clientY),minX=Math.min(start.x,end.x),maxX=Math.max(start.x,end.x),minY=Math.min(start.y,end.y),maxY=Math.max(start.y,end.y),moved=Math.abs(end.x-start.x)>3||Math.abs(end.y-start.y)>3,inside=moved?nodes.filter(n=>n.x>=minX&&n.x<=maxX&&n.y>=minY&&n.y<=maxY).map(n=>n.id):[],next=extend?[...new Set([...selectedIds,...inside])]:inside;setSelectedIds(next);setSelected(next.at(-1)??'');setSelectedEdge(null);setSelectedShape(null);setSelectionBox(null);window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up)};window.addEventListener('pointermove',move);window.addEventListener('pointerup',up)}
  const exportCanvas=async(format:'png'|'pdf')=>{const source=svgRef.current;if(!source)return;const light=theme==='light';
   const seen=new Set<string>();
@@ -1378,7 +1501,7 @@ setSaved(false)};const up=()=>{setGuideY(null);setGuideX(null);const jUp=nodes.f
   const open=document.body.classList.toggle('panel-open');
   setPanelCollapsed(open);
 }}><PanelRight size={15}/><span>{panelCollapsed?'Show sidebar':'Hide sidebar'}</span></button></div>
-  <div className="canvas">{warnings.length>0&&<div style={{position:'absolute',zIndex:6,left:16,bottom:65,maxWidth:400,maxHeight:150,overflowY:'auto',padding:'10px 12px',background:'#392a12',border:'1px solid #c58b39',borderRadius:8,color:'#ffe0a4',fontSize:11}}><b>Possible fitting mismatches ({warnings.length})</b><div>Check the connecting line and any adapters; fittings may use different naming.</div>{warnings.map((w,i)=><button key={w.id+':'+i} type="button" onClick={()=>focusPipe(w.id,w.anchor)} style={{display:'block',background:'transparent',border:0,color:'#ffe0a4',textAlign:'left',padding:'5px 0',cursor:'pointer'}}><strong style={{color:'#ffad43'}}>{i+1}. </strong>{w.message}{w.parallel?' (parallel pipe without adapters)':''}</button>)}</div>}<div className="canvas-title"><span>{simulating?'Simulation / '+(sop.steps[previewIndex]?.title||'Initial SOP state'):`${testId==='baseline'?'BASELINE':effectiveTests.find(t=>t.id===testId)?.name.toUpperCase()} · ${detail.toUpperCase()}`}</span><small>{readOnlyRef.current?'Read-only view · inspect components, zoom, or download a copy':tool==='connect'?(connectStart?`Continue run: click a pipe to place ${active?.tag??'component'} inline`:'Select a component first'):tool==='branch'?(connectStart?`Branch line: click a pipe to add a tee toward ${active?.tag??'component'}`:'Select a component first'):`Drag parts from the sidebar · select a part, then drag a blue port to connect · Alt + scroll to zoom · ${selectedEdge?'tube selected':`${selectedIds.length} selected`}`}</small></div><div className="canvas-controls"><button onClick={()=>setZoom(z=>Math.max(.4,+(z-.1).toFixed(1)))}>−</button><span>{Math.round(zoom*100)}%</span><button onClick={()=>setZoom(z=>Math.min(2,+(z+.1).toFixed(1)))}>+</button><button disabled={readOnlyRef.current} onClick={()=>setCanvasSize(s=>({...s,w:s.w+400}))}>+ Width</button><button disabled={readOnlyRef.current} onClick={()=>setCanvasSize(s=>({...s,h:s.h+300}))}>+ Height</button></div><div className="canvas-scroll" ref={canvasScrollRef} onPointerDownCapture={e=>{canvasPan(e);touchCanvasDown(e)}} onPointerMove={touchCanvasMove} onPointerUp={touchCanvasEnd} onPointerCancel={touchCanvasEnd}><svg ref={svgRef} className="diagram-svg" onPointerMove={trackCursor} onPointerLeave={clearCursor} style={{width:displaySize.w*zoom,height:displaySize.h*zoom,cursor:tool==='bisect-x'?'col-resize':tool==='bisect-y'?'row-resize':undefined}} viewBox={`0 0 ${displaySize.w} ${displaySize.h}`} onPointerDownCapture={e=>{if(readOnlyRef.current)e.stopPropagation();else {if(layout)setDragLayout(layout);bisectCanvas(e)}}} onDoubleClickCapture={e=>{if(readOnlyRef.current)e.stopPropagation()}} onDragOver={e=>{if(e.dataTransfer.types.includes('application/x-propflow-component')){e.preventDefault();e.dataTransfer.dropEffect='copy'}}} onDrop={dropLibrary} onClick={()=>{setSelectedShape(null);if(tool==='connect'||tool==='branch')setConnectStart(null)}}><defs><pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#263441" strokeWidth=".6"/></pattern></defs><rect data-canvas width={displaySize.w} height={displaySize.h} fill="url(#grid)" onPointerDown={marquee}/>{guideY!==null&&<line x1="20" x2={displaySize.w-20} y1={layout?layout.y(guideY):guideY} y2={layout?layout.y(guideY):guideY} stroke="#55d7ff" strokeWidth="1" strokeDasharray="6 5"/>}{guideX!==null&&<line x1={layout?layout.x(guideX):guideX} x2={layout?layout.x(guideX):guideX} y1="20" y2={displaySize.h-20} stroke="#55d7ff" strokeWidth="1" strokeDasharray="6 5"/>}{displayEdges.map(edge=>{const a=displayNodes.find(n=>n.id===edge.from),b=displayNodes.find(n=>n.id===edge.to),on=energized.activeEdges.has(edge.id),fluid=energized.edgeFluids.get(edge.id)??a?.fluid??b?.fluid??'GN2',c=actuatorEdges(displayNodes,displayEdges).has(edge.id)?'#b3dfa5':on?(colors[fluid]||'#789'):'#617069',route=edgeRoute(edge,displayNodes),d=pointsPath(route),connecting=(tool==='connect'||tool==='branch')&&!!connectStart,isSelected=selectedEdge===edge.id;return <g key={edge.id} data-export-pipe className={`${connecting?`connectable-pipe ${tool}`:''} ${isSelected?'selected-pipe':''}`} onPointerDown={e=>edgeDown(edge.id,e)} onClick={e=>spliceEdge(edge,e)}><path d={d} fill="none" stroke="transparent" strokeWidth="20" pointerEvents="stroke"/>{isSelected&&<path d={d} fill="none" stroke="#55d7ff" strokeWidth="9" opacity=".18" pointerEvents="none"/>}{detail==='assembly'&&<path d={d} fill="none" stroke="#bac3c8" strokeWidth="8" opacity={on?1:.35} pointerEvents="none"/>}<path d={d} fill="none" stroke={detail==='assembly'?'#495a64':c} strokeWidth="3" strokeDasharray={actuatorEdges(displayNodes,displayEdges).has(edge.id)?'10 4 2 4':detail==='assembly'&&edge.lineType==='flex'?'7 5':undefined} opacity={on?1:.38} pointerEvents="none"/></g>})}
+  <div className="canvas">{warnings.length>0&&<div style={{position:'absolute',zIndex:6,left:16,bottom:65,maxWidth:400,maxHeight:150,overflowY:'auto',padding:'10px 12px',background:'#392a12',border:'1px solid #c58b39',borderRadius:8,color:'#ffe0a4',fontSize:11}}><b>Possible fitting mismatches ({warnings.length})</b><div>Check the connecting line and any adapters; fittings may use different naming.</div>{warnings.map((w,i)=><button key={w.id+':'+i} type="button" onClick={()=>focusPipe(w.id,w.anchor)} style={{display:'block',background:'transparent',border:0,color:'#ffe0a4',textAlign:'left',padding:'5px 0',cursor:'pointer'}}><strong style={{color:'#ffad43'}}>{i+1}. </strong>{w.message}{w.parallel?' (parallel pipe without adapters)':''}</button>)}</div>}<div className="canvas-title"><span>{simulating?'Simulation / '+(sop.steps[previewIndex]?.title||'Initial SOP state'):`${testId==='baseline'?'BASELINE':effectiveTests.find(t=>t.id===testId)?.name.toUpperCase()} · ${detail.toUpperCase()}`}</span><small>{readOnlyRef.current?'Read-only view · inspect components, zoom, or download a copy':tool==='connect'?(connectStart?`Continue run: click a pipe to place ${active?.tag??'component'} inline`:'Select a component first'):tool==='branch'?(connectStart?`Branch line: click a pipe to add a tee toward ${active?.tag??'component'}`:'Select a component first'):`Drag parts from the sidebar · select a part, then drag a blue port to connect · Alt + scroll to zoom · ${selectedEdge?'tube selected':`${selectedIds.length} selected`}`}</small></div><div className="canvas-controls"><button onClick={()=>setZoom(z=>Math.max(.4,+(z-.1).toFixed(1)))}>−</button><span>{Math.round(zoom*100)}%</span><button onClick={()=>setZoom(z=>Math.min(2,+(z+.1).toFixed(1)))}>+</button><button disabled={readOnlyRef.current} onClick={()=>setCanvasSize(s=>({...s,w:s.w+400}))}>+ Width</button><button disabled={readOnlyRef.current} onClick={()=>setCanvasSize(s=>({...s,h:s.h+300}))}>+ Height</button></div><div className="canvas-scroll" ref={canvasScrollRef} onPointerDownCapture={e=>{canvasPan(e);touchCanvasDown(e)}} onPointerMove={touchCanvasMove} onPointerUp={touchCanvasEnd} onPointerCancel={touchCanvasEnd}><svg ref={svgRef} className="diagram-svg" onPointerMove={trackCursor} onPointerLeave={clearCursor} style={{width:displaySize.w*zoom,height:displaySize.h*zoom,cursor:tool==='bisect-x'?'col-resize':tool==='bisect-y'?'row-resize':undefined}} viewBox={`0 0 ${displaySize.w} ${displaySize.h}`} onPointerDownCapture={e=>{if(readOnlyRef.current)e.stopPropagation();else {if(layout)setDragLayout(layout);bisectCanvas(e)}}} onDoubleClickCapture={e=>{if(readOnlyRef.current)e.stopPropagation()}} onDragOver={e=>{if(e.dataTransfer.types.includes('application/x-propflow-component')){e.preventDefault();e.dataTransfer.dropEffect='copy'}}} onDrop={dropLibrary} onClick={()=>{setSelectedShape(null);if(tool==='connect'||tool==='branch')setConnectStart(null)}}><defs><pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#263441" strokeWidth=".6"/></pattern></defs><rect data-canvas width={displaySize.w} height={displaySize.h} fill="url(#grid)" onPointerDown={marquee}/>{junctionSnap&&<circle data-junction-snap="" className="export-exclude" cx={layout?layout.x(junctionSnap.x):junctionSnap.x} cy={layout?layout.y(junctionSnap.y):junctionSnap.y} r={16/zoom} fill="none" stroke="#29c4e8" strokeWidth={2/zoom} pointerEvents="none"/>}{guideY!==null&&<line x1="20" x2={displaySize.w-20} y1={layout?layout.y(guideY):guideY} y2={layout?layout.y(guideY):guideY} stroke="#55d7ff" strokeWidth="1" strokeDasharray="6 5"/>}{guideX!==null&&<line x1={layout?layout.x(guideX):guideX} x2={layout?layout.x(guideX):guideX} y1="20" y2={displaySize.h-20} stroke="#55d7ff" strokeWidth="1" strokeDasharray="6 5"/>}{displayEdges.map(edge=>{const a=displayNodes.find(n=>n.id===edge.from),b=displayNodes.find(n=>n.id===edge.to),on=energized.activeEdges.has(edge.id),fluid=energized.edgeFluids.get(edge.id)??a?.fluid??b?.fluid??'GN2',c=actuatorEdges(displayNodes,displayEdges).has(edge.id)?'#b3dfa5':on?(colors[fluid]||'#789'):'#617069',route=edgeRoute(edge,displayNodes),d=pointsPath(route),connecting=(tool==='connect'||tool==='branch')&&!!connectStart,isSelected=selectedEdge===edge.id;return <g key={edge.id} data-export-pipe className={`${connecting?`connectable-pipe ${tool}`:''} ${isSelected?'selected-pipe':''}`} onPointerDown={e=>edgeDown(edge.id,e)} onClick={e=>spliceEdge(edge,e)}><path d={d} fill="none" stroke="transparent" strokeWidth="20" pointerEvents="stroke"/>{isSelected&&<path d={d} fill="none" stroke="#55d7ff" strokeWidth="9" opacity=".18" pointerEvents="none"/>}{detail==='assembly'&&<path d={d} fill="none" stroke="#bac3c8" strokeWidth="8" opacity={on?1:.35} pointerEvents="none"/>}<path d={d} fill="none" stroke={detail==='assembly'?'#495a64':c} strokeWidth="3" strokeDasharray={actuatorEdges(displayNodes,displayEdges).has(edge.id)?'10 4 2 4':detail==='assembly'&&edge.lineType==='flex'?'7 5':undefined} opacity={on?1:.38} pointerEvents="none"/></g>})}
    {layout&&displayEdges.map(edge=>edge.assembly?.length?<g key={edge.id} data-export-pipe
     onPointerDown={e=>edgeDown(edge.id,e)} onClick={e=>spliceEdge(edge,e)}>
     <InlineParts flipped={fit.flipped} edge={edge} layout={layout} route={edgeRoute(edge,displayNodes)}/>
