@@ -1,5 +1,7 @@
 import type { Part } from './db'
 import { requireSupabase } from './supabase'
+import { normalizeSupplier, normalizeSku, stockPartKey } from './partSource'
+export { stockPartKey } from './partSource'
 
 export interface StockPart {
   supplier: string
@@ -74,12 +76,6 @@ export async function saveStockWorkspace(id: string, snapshot: StockSnapshot, do
 export const MAX_STOCK = 999_999_999
 export const countIsValid = (value: number) => Number.isInteger(value) && value >= 0 && value <= MAX_STOCK
 
-function normalizeSupplier(value: string) {
-  const normalized = value.trim().toLowerCase()
-  return /^mcmaster(?:[ -]carr)?$/.test(normalized) ? 'mcmaster-carr' : normalized
-}
-const normalizeSku = (value: string) => value.trim().toUpperCase()
-export const stockPartKey = (supplier: string, sku: string) => JSON.stringify([normalizeSupplier(supplier), normalizeSku(sku)])
 export const receiptKey = (r: ReceiptLine) => JSON.stringify([normalizeSupplier(r.supplier), r.order.trim().toUpperCase(), r.line.trim().toUpperCase()])
 export const buildKey = (project: string, configuration: string) => JSON.stringify([project, configuration])
 

@@ -1,8 +1,9 @@
 import type {Part, ProjectDoc} from './db'
+import { stockPartKey } from './partSource'
 
 export type InventoryChange =
   | {type:'include'; parts:readonly Part[]}
-  | {type:'save'; part:Part}
+  | {type:'save'; part:Part; requireUniqueSku?:boolean}
   | {type:'archive'; id:string}
 
 export function isInventoryPart(value:unknown):value is Part{
@@ -14,6 +15,13 @@ export function isInventoryPart(value:unknown):value is Part{
 export function applyInventoryChange(parts:Part[], change:InventoryChange):Part[]{
   if(change.type==='save'){
     const existing=parts.find(part=>part.id===change.part.id);
+    const { supplier, partNumber } = change.part;
+    if (change.requireUniqueSku && supplier && partNumber) {
+      const key = stockPartKey(supplier, partNumber);
+      const duplicate = parts.some(part => part.id !== change.part.id && !part.archived && part.partNumber &&
+        [part.supplier, part.manufacturer].some(source => source && stockPartKey(source, part.partNumber!) === key));
+      if (duplicate) throw new Error('This supplier and SKU are already in the parts catalog.');
+    }
     if(!existing)return [...parts,change.part];
     return parts.map(part=>part.id===change.part.id?{...change.part,archived:part.archived}:part);
   }

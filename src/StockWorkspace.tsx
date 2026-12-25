@@ -4,7 +4,7 @@ import {
   allocatedCount, buildKey, countIsValid, createStockWorkspace, listStockWorkspaces,
   matchStockPart, parseReceiptLines, readStockWorkspace, receiptKey, receiveStock,
   saveStockWorkspace, setBuild, setCatalogMatch, setStockMember, stockPartKey, MAX_STOCK,
-  type ReceiptLine, type StockDocument, type StockSnapshot, type StockWorkspace,
+  type ReceiptLine, type StockDocument, type StockPart, type StockSnapshot, type StockWorkspace,
 } from './lib/stockWorkspace'
 import type { Part } from './lib/db'
 import { getSupabase } from './lib/supabase'
@@ -154,8 +154,9 @@ function ReceiptImport({ document, busy, save }: {
   </section>
 }
 
-export function StockFolder({ folder, projects, names, onChange, onClose }: {
-  folder: StockWorkspace; projects: string[]; names: Record<string, string>; onChange: () => void; onClose: () => void
+function StockFolder({ folder, projects, names, onChange, onClose, catalog, onCatalogPart }: {
+  folder: StockWorkspace; projects: string[]; names: Record<string, string>; onChange?: () => void; onClose: () => void;
+  catalog?: Part[]; onCatalogPart?: (part: StockPart) => void
 }) {
   const { snapshot, error, busy, save, access, refresh } = useStockDocument(folder.id, onChange)
   const [email, setEmail] = useState('')
@@ -165,7 +166,8 @@ export function StockFolder({ folder, projects, names, onChange, onClose }: {
   const [section, setSection] = useState<'stock' | 'import' | 'settings'>('stock')
   const doc = snapshot?.document
   const canOrganize = folder.owner || folder.open_access
-  return <StockModal title={folder.name + ' inventory'} onClose={onClose}>
+  const catalogMatches = new Set(doc && catalog ? catalog.map(part => matchStockPart(doc, part)) : [])
+  return <StockModal title={folder.name + ' physical stock'} onClose={onClose}>
     {error && <p role="alert">{error}</p>}
     {!doc && !error && <p role="status">Loading inventory…</p>}
     <div className="stock-actions">
@@ -176,13 +178,16 @@ export function StockFolder({ folder, projects, names, onChange, onClose }: {
     </div>
     {doc && <>
       <div hidden={section !== 'stock'}>
+        <p>Physical counts for this folder. Available stock is the total owned minus units allocated to assemblies.</p>
         <label>Find stock<input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Part, SKU, or supplier"/></label>
         <div className="stock-table"><table>
-          <thead><tr><th>Part</th><th>Total</th><th>In assembly</th><th>Available</th><th></th></tr></thead>
+          <thead><tr><th>Part</th><th>Total</th><th>In assembly</th><th>Available</th>{catalog && <th>Parts catalog</th>}<th></th></tr></thead>
           <tbody>{Object.entries(doc.parts).filter(([, p]) => [p.name, p.sku, p.supplier].join(' ').toLowerCase().includes(query.toLowerCase()))
             .sort(([, a], [, b]) => a.name.localeCompare(b.name)).map(([id, p]) => {
               const allocated = allocatedCount(doc, id)
               return <tr key={id}><td><b>{p.name}</b><small>{p.supplier} · {p.sku}</small></td><td>{p.total}</td><td>{allocated}</td><td>{p.total - allocated}</td>
+                {catalog && <td>{catalogMatches.has(id) ? 'In catalog' : onCatalogPart &&
+                  <button type="button" aria-label={'Add ' + p.sku + ' to parts catalog'} onClick={() => onCatalogPart(p)}>Add to catalog</button>}</td>}
                 <td><button type="button" onClick={() => setSelectedPart(id)}>Set count</button></td></tr>
             })}</tbody>
         </table></div>
@@ -276,7 +281,7 @@ export function StockFolders({ userId, projects, names, renderProject }: {
     {loading && <p role="status">Loading inventory folders…</p>}
     {error && <p role="alert">{error} <button className="ghost" onClick={refresh}>Retry</button></p>}
     {folders.map(folder => <section key={folder.id} className="stock-folder">
-      <div className="stock-actions"><h3>{folder.name}</h3><button type="button" onClick={() => setActive(folder)}>Open inventory</button></div>
+      <div className="stock-actions"><h3>{folder.name}</h3><button type="button" onClick={() => setActive(folder)}>Open physical stock</button></div>
       <div className="landing-grid">{folder.projects.filter(id => projects.includes(id)).map(renderProject)}</div>
     </section>)}
     <div className="landing-grid">{projects.filter(id => !grouped.has(id)).map(renderProject)}</div>
@@ -298,6 +303,25 @@ export function StockFolders({ userId, projects, names, renderProject }: {
       </form>
     </StockModal>}
   </>
+}
+
+export function ProjectStock({ userId, projectId, projects, names, catalog, onCatalogPart, onClose }: {
+  userId?: string; projectId: string; projects: string[]; names: Record<string, string>; catalog?: Part[];
+  onCatalogPart: (part: StockPart) => void; onClose: () => void
+}) {
+  const { folders, error, loading, refresh } = useStockWorkspaces(userId)
+  const [selected, setSelected] = useState('')
+  const eligible = folders.filter(folder => folder.projects.includes(projectId))
+  const current = eligible.find(folder => folder.id === selected) ?? (eligible.length === 1 ? eligible[0] : undefined)
+  if (current) return <StockFolder key={current.id} folder={current} projects={projects} names={names}
+    catalog={current.open_access ? catalog : undefined} onCatalogPart={current.open_access ? onCatalogPart : undefined} onClose={onClose}/>
+  return <StockModal title="Physical stock" onClose={onClose}>
+    {loading && <p role="status">Loading stock folders...</p>}
+    {error && <p role="alert">{error} <button onClick={refresh}>Retry</button></p>}
+    {!loading && !error && (eligible.length
+      ? <div className="stock-actions">{eligible.map(folder => <button key={folder.id} onClick={() => setSelected(folder.id)}>{folder.name}</button>)}</div>
+      : <p>Add this project to a stock folder from PropFlow's home page to track physical quantities.</p>)}
+  </StockModal>
 }
 
 export interface StockDemand {
@@ -330,7 +354,7 @@ function AssemblyAllocation({ folder, project, configuration, label, demand }: {
     {error && <p role="alert">{error}</p>}
     <p>{existing ? 'Parts are allocated to this configuration.' : 'Select the parts you are using in this build. Allocating them reduces available stock across the folder.'}</p>
     <div className="stock-table"><table>
-      <thead><tr><th>Use</th><th>BOM part</th><th>Required</th><th>Inventory part</th><th>Available for this build</th></tr></thead>
+      <thead><tr><th>Use</th><th>Catalog part</th><th>Required</th><th>Physical stock item</th><th>Available for this build</th></tr></thead>
       <tbody>{rows.map(({ part, quantity, id }) => {
         const available = id ? doc.parts[id].total - allocatedCount(doc, id, key) : 0
         return <tr key={part.id}><td><input type="checkbox" aria-label={'Allocate ' + part.name} disabled={busy || !id}
@@ -373,8 +397,8 @@ export function AssemblyStock({ userId, project, configuration, label, demand, u
   const [selected, setSelected] = useState('')
   const eligible = folders.filter(folder => folder.projects.includes(project))
   const current = eligible.find(folder => folder.id === selected) ?? eligible[0]
-  return <section className="assembly-stock" aria-label="Assembly inventory">
-    <h3>Assembly inventory</h3>
+  return <section className="assembly-stock" aria-label="Assembly stock">
+    <h3>Assembly stock</h3>
     {error && <p role="alert">{error} <button onClick={refresh}>Retry</button></p>}
     {loading && <p role="status">Loading inventory folders…</p>}
     {!loading && !error && !current && <p>Add this project to an inventory folder from PropFlow’s home page to allocate stock.</p>}

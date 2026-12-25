@@ -56,11 +56,12 @@ export default function PartsPanel({
     <div className="parts-panel" style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: 16, color: '#e5e7eb', background: '#111827', minWidth: 280, height: '100%', overflowY: 'auto' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <Box size={20} aria-hidden="true" />
-        <h2 style={{ margin: 0, flex: 1, fontSize: 18 }}>{shared ? 'Shared parts inventory' : 'Parts inventory'}</h2>
+        <h2 style={{ margin: 0, flex: 1, fontSize: 18 }}>{shared ? 'Shared parts catalog' : 'Parts catalog'}</h2>
         <button className="button" type="button" onClick={onAdd}>
           <Plus size={16} aria-hidden="true" /> Add
         </button>
       </div>
+      <p style={{ margin: 0 }}>Reusable part definitions for diagrams and BOMs. All catalog parts can be used in a design.</p>
       {status && <p role="status">{status}</p>}
       <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <Search size={16} aria-hidden="true" />

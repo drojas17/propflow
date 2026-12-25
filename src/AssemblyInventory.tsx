@@ -18,7 +18,7 @@ export default function AssemblyInventory({label, value, inventory, onChange}: P
   const [query, setQuery] = useState<string | null>(null)
   const [index, setIndex] = useState(0)
   const selected = inventory.find(item => item.id === value)
-  const display = selected ? describe(selected) : value ? 'Missing inventory part' : ''
+  const display = selected ? describe(selected) : value ? 'Missing catalog part' : ''
   const open = query !== null
   const terms = query?.toLowerCase().trim().split(/\s+/) ?? []
   const options = open ? inventory.filter(item => {
@@ -27,7 +27,7 @@ export default function AssemblyInventory({label, value, inventory, onChange}: P
       ...Object.values(item.specs ?? {}), ...Object.values(item.fittings ?? {}).flatMap(f=>f?[f.size,f.standard,f.end]:[])].join(' ').toLowerCase()
     return terms.every(term => text.includes(term))
   }).map(item => ({id:item.id, title:describe(item)})) : []
-  if (open && !query.trim()) options.unshift({id:'', title:'No inventory part'})
+  if (open && !query.trim()) options.unshift({id:'', title:'No catalog part'})
   const active = Math.max(0, Math.min(index, options.length - 1))
   function search(text: string) {
     setQuery(text)
@@ -39,10 +39,10 @@ export default function AssemblyInventory({label, value, inventory, onChange}: P
   }
   return <div className="assembly-inventory">
     <input ref={input} role="combobox" autoComplete="off" aria-autocomplete="list" aria-expanded={open}
-      aria-label={'Inventory part for '+label} aria-controls={open?id:undefined}
+      aria-label={'Catalog part for '+label} aria-controls={open?id:undefined}
       aria-activedescendant={options.length && index>=0?id+'-'+active:undefined}
-      value={query ?? display} title={display || 'Search inventory'}
-      placeholder="Search inventory…"
+      value={query ?? display} title={display || 'Search parts catalog'}
+      placeholder="Search parts catalog…"
       onFocus={()=>search('')} onClick={()=>{if (!open) search('')}}
       onBlur={()=>setQuery(null)} onChange={e=>search(e.target.value)}
       onKeyDown={e=>{
@@ -59,7 +59,7 @@ export default function AssemblyInventory({label, value, inventory, onChange}: P
           document.getElementById(id+'-'+next)?.scrollIntoView({block:'nearest'})
         }
       }}/>
-    {open && <div role="listbox" id={id} aria-label={'Inventory matches for '+label}>
+    {open && <div role="listbox" id={id} aria-label={'Catalog matches for '+label}>
       {options.map((option,i)=><div key={option.id} id={id+'-'+i} role="option"
         aria-selected={index>=0 && i===active} onMouseDown={e=>e.preventDefault()}
         onClick={()=>{choose(option.id);input.current?.blur()}}>

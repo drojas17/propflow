@@ -8,6 +8,7 @@ import { uid } from '../lib/uid';
 
 type PartDialogProps = {
   part: Part | null;
+  prefill?: Pick<Part, 'name' | 'supplier' | 'partNumber'>;
   onSave: (part: Part) => void | Promise<void>;
   onClose: () => void;
   propertyOptions: string[];
@@ -18,11 +19,11 @@ const commonProperties: Record<string, string[]> = { tanks:['Volume','Maximum pr
 
 const commonCategories = ['Valves','Regulators','Tanks','Sensors','Gauges','Fittings','Tubing','Hoses','Actuators','Other'];
 
-export default function PartDialog({ part, onSave, onClose, propertyOptions, initialCategory }: PartDialogProps) {
-  const [name, setName] = useState(part?.name ?? '');
+export default function PartDialog({ part, prefill, onSave, onClose, propertyOptions, initialCategory }: PartDialogProps) {
+  const [name, setName] = useState(part?.name ?? prefill?.name ?? '');
   const [category, setCategory] = useState(part?.category ?? initialCategory ?? '');
-  const [source, setSource] = useState(part ? partSource(part) : '');
-  const [partNumber, setPartNumber] = useState(part?.partNumber ?? '');
+  const [source, setSource] = useState(part ? partSource(part) : prefill?.supplier ?? '');
+  const [partNumber, setPartNumber] = useState(part?.partNumber ?? prefill?.partNumber ?? '');
   const [description, setDescription] = useState(part?.description ?? '');
   const [refillCost, setRefillCost] = useState(part?.refillCost?.toString() ?? '');
   const [fittings, setFittings] = useState<NonNullable<Part['fittings']>>(part?.fittings ?? {});
@@ -57,10 +58,10 @@ export default function PartDialog({ part, onSave, onClose, propertyOptions, ini
         id,
         name: name.trim(),
         category: category.trim(),
-        manufacturer: part && source.trim() === partSource(part) ? part.manufacturer : source.trim() || undefined,
+        manufacturer: part && source.trim() === partSource(part) ? part.manufacturer : prefill ? undefined : source.trim() || undefined,
         partNumber: partNumber.trim() || undefined,
         description: description.trim() || undefined,
-        supplier: part && source.trim() === partSource(part) ? part.supplier : undefined,
+        supplier: part && source.trim() === partSource(part) ? part.supplier : prefill ? source.trim() || undefined : undefined,
         unitCost: cost,
         refillCost: refill,
         links: activeLinks.length ? activeLinks.map(({label, url}) => ({label: label.trim(), url: url.trim()})) : undefined,
@@ -82,9 +83,10 @@ export default function PartDialog({ part, onSave, onClose, propertyOptions, ini
       style={{ position: 'fixed', inset: 0, zIndex: 1000, display: 'grid', placeItems: 'center', padding: 16, background: 'rgba(0,0,0,0.75)' }}>
       <div className="parts-dialog" role="dialog" aria-modal="true" style={{ width: '100%', maxWidth: 640, maxHeight: '90vh', overflowY: 'auto', padding: 24, borderRadius: 12, border: '1px solid #374151', background: '#111827', color: '#e5e7eb' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <h2 style={{ margin: 0, flex: 1 }}>{part ? 'Edit part' : 'New part'}</h2>
+          <h2 style={{ margin: 0, flex: 1 }}>{part ? 'Edit catalog part' : 'New catalog part'}</h2>
           <button className="parts-dialog-close" aria-label="Close" type="button" disabled={saving} onClick={onClose}><X size={18} /></button>
         </div>
+        {prefill && <p>This adds a reusable diagram part to the shared catalog. Manage quantities under Physical stock.</p>}
         <form noValidate onSubmit={handleSubmit} style={{ display: 'grid', gap: 16, marginTop: 20 }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
             <label>Name *<input className="input" required value={name} onChange={(e) => setName(e.target.value)} style={inputStyle} /></label>
