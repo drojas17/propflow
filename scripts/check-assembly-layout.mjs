@@ -22,4 +22,28 @@ for(const x of [0,40,55,65,120]){
 }
 assert.deepEqual(run,original)
 assert.deepEqual(assemblyLayout([],measure).project({x:41,y:35}),{x:41,y:35})
-console.log('Assembly spacing, wrapping, orientation, inverse coordinates and source immutability passed.')
+
+// A saved bend past the valve can send the pipe back through the valve before
+// it reaches the tap. Use the same spacing and placement as the direct run.
+const valvePort={x:558,y:262}
+const tap={x:518,y:262}
+const overshoot={x:593,y:262}
+const backtrack={
+  id:'valve-to-tap',route:[valvePort,overshoot,overshoot,tap],
+  labels:['NPTM-NPTM','Second adapter']
+}
+const verticalBacktrack={
+  ...backtrack,id:'vertical-backtrack',
+  route:backtrack.route.map(({x,y})=>({x:y,y:x})).reverse()
+}
+for(const pipe of [backtrack,verticalBacktrack]){
+  const direct={...pipe,route:[pipe.route[0],pipe.route.at(-1)]}
+  const foldedLayout=assemblyLayout([pipe],measure)
+  const directLayout=assemblyLayout([direct],measure)
+  assert.deepEqual(pipe.route.map(foldedLayout.project),pipe.route.map(directLayout.project),
+    'reserve space between the actual endpoints, not through the component')
+  assert.deepEqual(foldedLayout.placements(pipe.id,pipe.route.map(foldedLayout.project)),
+    directLayout.placements(pipe.id,direct.route.map(directLayout.project)),
+    'keep label clearance and part order when the pipe doubles back')
+}
+console.log('Assembly spacing, wrapping, orientation, backtracking, inverse coordinates and source immutability passed.')

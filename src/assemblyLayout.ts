@@ -3,16 +3,24 @@ type Axis = 'x'|'y'
 type Gap = { lo:number; hi:number; minimum:number }
 type Run = { id:string; route:Point[]; labels:string[] }
 
-// Treat consecutive collinear segments (including automatic midpoint bends)
-// as one run. Keep the drawing direction so the assembly order is stable.
+// For spacing and placement, collapse each collinear stretch to its endpoints.
+// A bend that doubles back can otherwise extend the run through a component.
 function longestRun(route:Point[]){
+  const points:Point[]=[]
+  for(const point of route){
+    while(points.length>=2){
+      const a=points[points.length-2],b=points[points.length-1]
+      const cross=(b.x-a.x)*(point.y-b.y)-(b.y-a.y)*(point.x-b.x)
+      if(Math.abs(cross)>.001)break
+      points.pop()
+    }
+    const last=points.at(-1)
+    if(!last||Math.hypot(point.x-last.x,point.y-last.y)>=.001)points.push(point)
+  }
+
   let best:{a:Point;b:Point;axis:Axis;length:number}|undefined
-  let a=route[0], previous:Point|undefined
-  for(let i=1;i<route.length;i++){
-    const b=route[i], p=route[i-1], dx=b.x-p.x, dy=b.y-p.y
-    if(Math.hypot(dx,dy)<.001)continue
-    if(previous && (Math.abs(previous.x*dy-previous.y*dx)>.001 || previous.x*dx+previous.y*dy<=0))a=p
-    previous={x:dx,y:dy}
+  for(let i=1;i<points.length;i++){
+    const a=points[i-1],b=points[i],dx=b.x-a.x,dy=b.y-a.y
     const axis=Math.abs(dx)>=Math.abs(dy)?'x':'y'
     const length=Math.abs(b[axis]-a[axis])
     if(!best||length>best.length)best={a,b,axis,length}
