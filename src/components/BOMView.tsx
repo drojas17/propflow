@@ -2,9 +2,12 @@ import { useMemo } from 'react';
 import { Download, Package, X } from 'lucide-react';
 import type { Part } from '../lib/db';
 import { partSource } from '../lib/partSource';
+import { AssemblyStock } from '../StockWorkspace';
 
 type Node = { id: string; tag: string; symbolType?: string; part?: string; kind: string; };
-type BOMViewProps = { nodes: Node[]; parts: Part[]; onClose: () => void; };
+type BOMViewProps = { nodes: Node[]; parts: Part[]; onClose: () => void;
+  stock?: { userId?: string; project: string; configuration: string; label: string };
+};
 
 const symbolLabels: Record<string, string> = {
   solenoid: 'Solenoid Valve', 'manual-ball': 'Manual Ball Valve', 'pneumatic-ball': 'Pneumatic Ball Valve',
@@ -20,7 +23,7 @@ function symbolLabel(t: string) {
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const cell = { padding: '10px 12px', textAlign: 'left', borderBottom: '1px solid #374151', verticalAlign: 'top' } as const;
 
-export default function BOMView({ nodes, parts, onClose }: BOMViewProps) {
+export default function BOMView({ nodes, parts, onClose, stock }: BOMViewProps) {
   const { rows, unlinked, missing, counts, total, refillTotal, refillCount } = useMemo(() => {
     const byId = new Map(parts.map((p) => [p.id, p]));
     const grouped = new Map<string, { part: Part; nodes: Node[] }>();
@@ -82,6 +85,7 @@ export default function BOMView({ nodes, parts, onClose }: BOMViewProps) {
           <button className="button" type="button" onClick={exportCSV}><Download size={16} /> Export CSV</button>
           <button className="button" type="button" onClick={onClose}><X size={18} /></button>
         </div>
+        {stock && <AssemblyStock {...stock} demand={rows.map(({ part, nodes }) => ({ part, quantity: nodes.length }))} unlinked={unlinked.length + missing.length}/>}
         <div style={{ overflowX: 'auto', marginTop: 20 }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
             <thead><tr>{['Part Name','Part Number','Manufacturer / supplier','Qty','Purchase Cost','Extended Purchase Cost','Refill Cost','Extended Refill Cost','Used By'].map((h) => (<th key={h} style={cell}>{h}</th>))}</tr></thead>
