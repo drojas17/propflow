@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {assemblyLayout} from '../src/assemblyLayout.ts'
+import {assemblyLayout,terminalBranchAnchors} from '../src/assemblyLayout.ts'
 
 const measure=s=>s.length*6
 const run={id:'fill',route:[{x:65,y:20},{x:52,y:20},{x:52,y:20},{x:40,y:20}],labels:['M NPT - M JIC','F JIC - M NPT']}
@@ -46,4 +46,31 @@ for(const pipe of [backtrack,verticalBacktrack]){
     directLayout.placements(pipe.id,direct.route.map(directLayout.project)),
     'keep label clearance and part order when the pipe doubles back')
 }
-console.log('Assembly spacing, wrapping, orientation, backtracking, inverse coordinates and source immutability passed.')
+
+const pg={id:'PG-1',kind:'sensor',x:100,y:218}
+const pgTap={id:'regulator-tap',kind:'junction',x:101,y:262}
+const pt={id:'PT-1',kind:'sensor',x:320,y:219}
+const ptTap={id:'tee',kind:'junction',x:320,y:262}
+const gaugePipe={id:'gauge-line',from:pg.id,to:pgTap.id,assembly:[]}
+const ptPipe={id:'pt-line',from:ptTap.id,to:pt.id,assembly:['a','b','c','d']}
+const instruments=[pg,pgTap,pt,ptTap]
+const isInstrument=n=>n.kind==='sensor'
+const branches=terminalBranchAnchors(instruments,[gaugePipe,ptPipe],isInstrument)
+assert.equal(branches.byNode.get(pg.id),pgTap)
+assert.equal(branches.byEdge.get(gaugePipe.id),pgTap)
+assert.equal(branches.byNode.has(pt.id),false,'a branch with its own parts must expand')
+const withExtraConnection=terminalBranchAnchors(instruments,[gaugePipe,ptPipe,{id:'other',from:ptTap.id,to:pg.id}],isInstrument)
+assert.equal(withExtraConnection.byNode.has(pg.id),false,'a shared instrument must follow the main layout')
+
+const expanded=assemblyLayout([{id:ptPipe.id,route:[{x:pt.x,y:237},ptTap],labels:ptPipe.assembly}],measure)
+const tapPosition=expanded.project(pgTap)
+const gaugePosition=expanded.projectNear(pg,branches.byNode.get(pg.id))
+assert.equal(gaugePosition.y-tapPosition.y,pg.y-pgTap.y)
+assert.equal(gaugePosition.x-tapPosition.x,pg.x-pgTap.x)
+assert(expanded.y(ptTap.y)-expanded.y(pt.y)>190,'give inline parts space on the PT branch')
+assert.deepEqual(expanded.unprojectNear(gaugePosition,pgTap),{x:pg.x,y:pg.y})
+const waypoint={x:101,y:245}
+const projectedWaypoint=expanded.projectNear(waypoint,branches.byEdge.get(gaugePipe.id))
+assert.equal(projectedWaypoint.y-tapPosition.y,waypoint.y-pgTap.y)
+assert.deepEqual(expanded.unprojectNear(projectedWaypoint,pgTap),waypoint)
+console.log('Assembly layout checks passed, including doubled-back bends and isolated instrument branches.')

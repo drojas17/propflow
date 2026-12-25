@@ -3,6 +3,31 @@ type Axis = 'x'|'y'
 type Gap = { lo:number; hi:number; minimum:number }
 type Run = { id:string; route:Point[]; labels:string[] }
 
+export function terminalBranchAnchors<T extends Point & {id:string;kind:string}>(
+  nodes:T[],
+  edges:{id:string;from?:string;to?:string;assembly?:readonly unknown[]}[],
+  isInstrument:(node:T)=>boolean
+){
+  const byId=new Map(nodes.map(node=>[node.id,node]))
+  const degree=new Map<string,number>()
+  for(const {from,to} of edges){
+    if(!from||!to)continue
+    degree.set(from,(degree.get(from)??0)+1)
+    degree.set(to,(degree.get(to)??0)+1)
+  }
+  const byNode=new Map<string,T>(),byEdge=new Map<string,T>()
+  for(const edge of edges){
+    if(edge.assembly?.length||!edge.from||!edge.to)continue
+    const a=byId.get(edge.from),b=byId.get(edge.to)
+    if(!a||!b)continue
+    const [junction,instrument]=a.kind==='junction'?[a,b]:[b,a]
+    if(junction.kind!=='junction'||degree.get(instrument.id)!==1||!isInstrument(instrument))continue
+    byNode.set(instrument.id,junction)
+    byEdge.set(edge.id,junction)
+  }
+  return {byNode,byEdge}
+}
+
 // For spacing and placement, collapse each collinear stretch to its endpoints.
 // A bend that doubles back can otherwise extend the run through a component.
 function longestRun(route:Point[]){
@@ -73,10 +98,23 @@ export function assemblyLayout(runs:Run[],measure:(s:string)=>number){
     gaps[axis].push({lo:Math.min(a[axis],b[axis]),hi:Math.max(a[axis],b[axis]),minimum:24+widths.reduce((a,b)=>a+b,0)})
   }
   const x=axisMap(gaps.x),y=axisMap(gaps.y)
+  const project=(p:Point)=>({x:x.forward(p.x),y:y.forward(p.y)})
+  const unproject=(p:Point)=>({x:x.inverse(p.x),y:y.inverse(p.y)})
   return {
     x:x.forward,y:y.forward,
-    project:(p:Point)=>({x:x.forward(p.x),y:y.forward(p.y)}),
-    unproject:(p:Point)=>({x:x.inverse(p.x),y:y.inverse(p.y)}),
+    project,unproject,
+    // A terminal instrument branch without inline parts follows its junction
+    // as a unit. Expansion on a different pipe does not resize the branch.
+    projectNear(p:Point,anchor?:Point){
+      if(!anchor)return project(p)
+      const q=project(anchor)
+      return {x:q.x+(p.x-anchor.x),y:q.y+(p.y-anchor.y)}
+    },
+    unprojectNear(p:Point,anchor?:Point){
+      if(!anchor)return unproject(p)
+      const q=project(anchor)
+      return {x:anchor.x+(p.x-q.x),y:anchor.y+(p.y-q.y)}
+    },
     placements(id:string,route:Point[]){
       const layout=layouts.get(id),run=longestRun(route)
       if(!layout||!run)return []
